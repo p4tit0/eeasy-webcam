@@ -1,9 +1,8 @@
 #!/bin/sh
 # Runs camd from /tmp without touching the flash; a power cycle undoes it.
-# The microphone is left out of this test setup. Vendor driver quirks: the app
-# must be dead before unbinding the UDC, the
-# audio function cannot be linked twice, and an unbound UVC function stays
-# broken, so a fresh instance is created.
+# Vendor driver quirks: the app must be dead before unbinding the UDC and needs
+# the audio function, which cannot be linked twice and so is never unlinked, and
+# an unbound UVC function stays broken, so a fresh instance is created.
 G=/sys/kernel/config/usb_gadget/g1
 FFS=/dev/usb-ffs/camd
 
@@ -19,8 +18,10 @@ set -x
 
 cd "$G" || exit 1
 echo "" > UDC
-rm -f configs/c.1/mass_storage.0 configs/c.1/uvc.0
-create_uvc configs/c.1 uvc.1
+rm -f configs/c.1/mass_storage.0 configs/c.1/uvc.*
+n=1
+while [ -e functions/uvc.$n ]; do n=$((n + 1)); done
+create_uvc configs/c.1 uvc.$n
 cd "$G" || exit 1
 mkdir -p functions/ffs.camd "$FFS"
 mount -t functionfs camd "$FFS" || exit 1

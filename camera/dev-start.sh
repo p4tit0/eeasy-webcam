@@ -1,8 +1,8 @@
 #!/bin/sh
 # Runs camd from /tmp without touching the flash; a power cycle undoes it.
-# The vendor drivers crash if the app is still alive while the UDC is unbound,
-# or if the audio function is unlinked and linked again.
-set -x
+# Vendor driver quirks: the app must be dead before unbinding the UDC, the
+# audio function cannot be linked twice, and an unbound UVC function stays
+# broken, so a fresh instance is created.
 G=/sys/kernel/config/usb_gadget/g1
 FFS=/dev/usb-ffs/camd
 
@@ -10,9 +10,17 @@ if pidof auvc-campan; then
     echo "stop auvc-campan first"
     exit 1
 fi
+
+set --
+. /etc/init.d/S65uvc-gadget
+set +e
+set -x
+
 cd "$G" || exit 1
 echo "" > UDC
-rm -f configs/c.1/mass_storage.0
+rm -f configs/c.1/mass_storage.0 configs/c.1/uvc.0
+create_uvc configs/c.1 uvc.1
+cd "$G" || exit 1
 mkdir -p functions/ffs.camd "$FFS"
 mount -t functionfs camd "$FFS" || exit 1
 ln -s functions/ffs.camd configs/c.1/ || exit 1

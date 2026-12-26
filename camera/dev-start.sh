@@ -1,19 +1,21 @@
 #!/bin/sh
 # Runs camd from /tmp without touching the flash; a power cycle undoes it.
+# The vendor drivers crash if the app is still alive while the UDC is unbound,
+# or if the audio function is unlinked and linked again.
 set -x
 G=/sys/kernel/config/usb_gadget/g1
 FFS=/dev/usb-ffs/camd
 
-killall auvc-campan
-sleep 2
+if pidof auvc-campan; then
+    echo "stop auvc-campan first"
+    exit 1
+fi
 cd "$G" || exit 1
 echo "" > UDC
 rm -f configs/c.1/mass_storage.0
 mkdir -p functions/ffs.camd "$FFS"
-mount -t functionfs camd "$FFS"
-for link in uvc.0 uac1_mic.0 ffs.camd; do
-    [ -e "configs/c.1/$link" ] || ln -s "functions/$link" configs/c.1/
-done
+mount -t functionfs camd "$FFS" || exit 1
+ln -s functions/ffs.camd configs/c.1/ || exit 1
 echo 1 > os_desc/use
 echo 0xcd > os_desc/b_vendor_code
 echo MSFT100 > os_desc/qw_sign

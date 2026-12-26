@@ -53,11 +53,16 @@ fn main() -> io::Result<()> {
 fn restart_app() {
     let run = |program: &str, args: &[&str]| Command::new(program).args(args).status();
     let _ = run("killall", &[APP]);
+    let running = || run("pidof", &[APP]).is_ok_and(|status| status.success());
     for _ in 0..50 {
-        if !run("pidof", &[APP]).is_ok_and(|status| status.success()) {
+        if !running() {
             break;
         }
         thread::sleep(Duration::from_millis(100));
+    }
+    if running() {
+        let _ = run("killall", &["-9", APP]);
+        thread::sleep(Duration::from_secs(1));
     }
     let spawned = Command::new(APP)
         .env("LD_PRELOAD", "/usr/lib/libdebugger.so")

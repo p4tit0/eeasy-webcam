@@ -1,6 +1,7 @@
 #!/bin/sh
 # Runs camd from /tmp without touching the flash; a power cycle undoes it.
-# Vendor driver quirks: the app must be dead before unbinding the UDC, the
+# The microphone is left out of this test setup. Vendor driver quirks: the app
+# must be dead before unbinding the UDC, the
 # audio function cannot be linked twice, and an unbound UVC function stays
 # broken, so a fresh instance is created.
 G=/sys/kernel/config/usb_gadget/g1

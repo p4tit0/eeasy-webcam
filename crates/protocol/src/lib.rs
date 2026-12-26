@@ -61,6 +61,10 @@ pub fn encode<T: Serialize>(message: &T) -> Result<Vec<u8>, FrameError> {
     }
     let mut frame = (payload.len() as u32).to_le_bytes().to_vec();
     frame.extend(payload);
+    // A transfer that fills whole packets would not be seen as finished.
+    if frame.len() % 64 == 0 {
+        frame.push(b' ');
+    }
     Ok(frame)
 }
 
@@ -90,6 +94,15 @@ mod tests {
         let frame = encode(&Request::Get).unwrap();
         assert!(decode::<Request>(&frame[..frame.len() - 1]).is_err());
         assert!(decode::<Request>(&frame[..2]).is_err());
+    }
+
+    #[test]
+    fn never_fills_whole_packets() {
+        for length in 0..300 {
+            let frame = encode(&Response::Error("x".repeat(length))).unwrap();
+            assert_ne!(frame.len() % 64, 0);
+            assert!(decode::<Response>(&frame).is_ok());
+        }
     }
 
     #[test]

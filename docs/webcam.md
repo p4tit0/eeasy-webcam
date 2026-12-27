@@ -8,15 +8,27 @@ The process that owns the USB video node starts a capture child
 (`webcam capture WIDTH HEIGHT FPS`) for every stream, because the vendor
 pipeline cannot be started twice in one process.
 
-## Running it
+## Starting on boot
 
 It only works on a boot where the vendor application has not run, see
-[boot-hook.md](boot-hook.md). With `camera/start.sh` installed as the boot
-script, USB comes up as a RAM disk holding uploads. Then, on the serial shell:
+[boot-hook.md](boot-hook.md). Install `camera/start.sh`, `camera/gadget.sh` and
+the `webcam` binary in `/data/custom`, then create `/data/custom/boot-once` and
+reboot. The camera shows up on the host about 10 s later, and again on every
+power cycle.
 
-```sh
-sh /tmp/gadget.sh webcam /data/custom/webcam
-```
+`start.sh` restarts the program if it exits. A boot counts as healthy once the
+program is running and the host has configured the device for about 20 s. After
+three boots in a row that never get there, the vendor application starts again,
+so unplugging three times within a few seconds of power is the way back without
+a serial console. A power supply without a host counts as unhealthy too.
 
-`camera/gadget.sh` and the `webcam` binary must be in `/data/custom`. The log is
-in `/tmp/program.log`.
+## Serial shell
+
+| Command | Effect |
+| --- | --- |
+| `: >/data/custom/dev; reboot` | next boot offers a RAM disk to upload files |
+| `sh /tmp/gadget.sh disk` | switches to the RAM disk now |
+| `sh /tmp/gadget.sh webcam /data/custom/webcam` | switches back |
+| `rm /data/custom/boot-once; reboot` | returns to the vendor application |
+
+Logs are in `/tmp/start.log` and `/tmp/program.log`.

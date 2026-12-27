@@ -2,14 +2,16 @@
 //! libraries unusable, so every stream needs a fresh one.
 
 use std::fs::File;
-use std::io::{self, BufReader};
+use std::io::{self, BufRead, BufReader, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::process::{Child, ChildStdout, Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-use uvc::Mode;
+use uvc::{Control, Mode};
 use vendor::encoder::{is_jpeg, Encoder};
-use webcam::{read_frame, write_frame};
+use vendor::image::Isp;
+use webcam::{parse_setting, read_frame, write_frame, Image};
 
 pub const COMMAND: &str = "capture";
 
@@ -30,12 +32,39 @@ pub fn serve(width: u32, height: u32, fps: u32) -> io::Result<()> {
         File::from_raw_fd(pipe)
     };
     let mut encoder = Encoder::start(width, height, fps, BIT_RATE).map_err(io::Error::other)?;
+    let isp = Isp::open().map_err(io::Error::other)?;
+    let mut image = Image::default();
+    let settings = receive_settings();
     loop {
         let frame = encoder.next(FRAME_TIMEOUT).map_err(io::Error::other)?;
+        // Applied only once frames flow, so the pipeline start cannot undo them.
+        for (control, value) in settings.try_iter() {
+            if let Some(patch) = image.apply(control, value) {
+                if let Err(error) = isp.apply(&patch) {
+                    eprintln!("{control:?}: {error}");
+                }
+            }
+        }
         if is_jpeg(&frame) && write_frame(&mut output, &frame).is_err() {
             return Ok(());
         }
     }
+}
+
+/// Settings arrive on stdin as lines of "selector value".
+fn receive_settings() -> Receiver<(Control, i16)> {
+    let (sender, settings) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in io::stdin().lock().lines() {
+            let Ok(line) = line else { break };
+            if let Some(setting) = parse_setting(&line) {
+                if sender.send(setting).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+    settings
 }
 
 pub struct Capture {
@@ -50,11 +79,18 @@ impl Capture {
             .arg(COMMAND)
             .args([mode.width.to_string(), mode.height.to_string()])
             .arg(fps.to_string())
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
         let frames = child.stdout.take().map(BufReader::new);
         Ok(Self { child, frames })
+    }
+
+    pub fn set(&mut self, control: Control, value: i16) {
+        if let Some(input) = &mut self.child.stdin {
+            // A dead child is noticed when its frames stop.
+            let _ = writeln!(input, "{} {value}", control as u8);
+        }
     }
 
     pub fn next(&mut self) -> io::Result<Vec<u8>> {

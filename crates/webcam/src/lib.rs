@@ -2,7 +2,29 @@
 
 use std::io::{self, Read, Write};
 
-use uvc::{Control, Controls, Mode, Negotiation, Reply, Setup};
+use uvc::{Control, Controls, Mode, Negotiation, Range, Reply, Setup};
+
+mod image;
+
+pub use image::Image;
+
+const fn range(min: i16, max: i16, default: i16) -> Range {
+    Range { min, max, default }
+}
+
+/// Values are the sensor's own scales. Backlight compensation is advertised by
+/// the kernel but blackens the image, so it only accepts "off".
+const CONTROLS: [(Control, Range); 9] = [
+    (Control::BacklightCompensation, range(0, 0, 0)),
+    (Control::Brightness, range(-64, 64, 0)),
+    (Control::Contrast, range(0, 255, 128)),
+    (Control::PowerLine, range(0, 2, 1)),
+    (Control::Hue, range(-90, 90, 0)),
+    (Control::Saturation, range(0, 255, 128)),
+    (Control::Sharpness, range(0, 8, 4)),
+    (Control::WhiteBalance, range(2800, 6500, 4600)),
+    (Control::WhiteBalanceAuto, range(0, 1, 1)),
+];
 
 const CLASS_REQUEST: u8 = 0x20;
 const REQUEST_TYPE_MASK: u8 = 0x60;
@@ -15,6 +37,7 @@ pub struct Session {
     negotiation: Negotiation,
     controls: Controls,
     pending: Option<Setup>,
+    settings: Vec<(Control, i16)>,
 }
 
 impl Session {
@@ -22,9 +45,15 @@ impl Session {
     pub fn new() -> Self {
         Self {
             negotiation: Negotiation::default(),
-            controls: Controls::new(&[]),
+            controls: Controls::new(&CONTROLS),
             pending: None,
+            settings: Vec::new(),
         }
+    }
+
+    /// Controls the host has changed, to apply to every new pipeline.
+    pub fn settings(&self) -> &[(Control, i16)] {
+        &self.settings
     }
 
     pub fn mode(&self) -> Mode {
@@ -47,7 +76,12 @@ impl Session {
     /// The data stage of the last accepted request.
     pub fn data(&mut self, received: &[u8]) -> Option<(Control, i16)> {
         let setup = self.pending.take()?;
-        self.handle(&setup, Some(received)).1
+        let changed = self.handle(&setup, Some(received)).1;
+        if let Some((control, value)) = changed {
+            self.settings.retain(|&(other, _)| other != control);
+            self.settings.push((control, value));
+        }
+        changed
     }
 
     fn handle(
@@ -99,6 +133,17 @@ pub fn read_frame(input: &mut impl Read) -> io::Result<Vec<u8>> {
     let mut frame = vec![0; length as usize];
     input.read_exact(&mut frame)?;
     Ok(frame)
+}
+
+/// A "selector value" line, as sent to the capture process.
+pub fn parse_setting(line: &str) -> Option<(Control, i16)> {
+    let (selector, value) = line.split_once(' ')?;
+    let selector: u8 = selector.parse().ok()?;
+    let control = CONTROLS
+        .iter()
+        .map(|&(control, _)| control)
+        .find(|&control| control as u8 == selector)?;
+    Some((control, value.parse().ok()?))
 }
 
 /// A frame is sent whole or not at all.

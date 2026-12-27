@@ -1,5 +1,6 @@
 pub mod capture;
 pub mod encoder;
+pub mod image;
 
 use libloading::os::unix::{Library as UnixLibrary, RTLD_GLOBAL, RTLD_LAZY};
 use libloading::Library;

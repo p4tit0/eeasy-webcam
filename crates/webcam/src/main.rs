@@ -18,6 +18,9 @@ fn start(gadget: &mut Gadget, session: &Session) -> io::Result<Capture> {
         10_000_000 / mode.interval
     );
     let mut capture = Capture::start(mode)?;
+    for &(control, value) in session.settings() {
+        capture.set(control, value);
+    }
     gadget.start(
         u32::from(mode.width),
         u32::from(mode.height),
@@ -37,7 +40,7 @@ fn stop(gadget: &mut Gadget, capture: &mut Option<Capture>) {
 fn run(path: &str) -> io::Result<()> {
     let mut gadget = Gadget::open(path)?;
     let mut session = Session::new();
-    let mut capture = None;
+    let mut capture: Option<Capture> = None;
     loop {
         let (event, buffer) = gadget.wait()?;
         if event {
@@ -50,7 +53,11 @@ fn run(path: &str) -> io::Result<()> {
                     }
                 }
                 Some(Event::Data(data)) => {
-                    session.data(&data);
+                    if let (Some((control, value)), Some(running)) =
+                        (session.data(&data), &mut capture)
+                    {
+                        running.set(control, value);
+                    }
                 }
                 Some(Event::StreamOn) => {
                     stop(&mut gadget, &mut capture);

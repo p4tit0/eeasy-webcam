@@ -30,8 +30,30 @@ fn streaming_requests_are_negotiated() {
 }
 
 #[test]
+fn offered_controls_are_answered() {
+    assert_eq!(
+        Session::new().setup(&GET_BRIGHTNESS),
+        Reply::Data(vec![0, 0])
+    );
+}
+
+#[test]
 fn controls_not_offered_stall() {
-    assert_eq!(Session::new().setup(&GET_BRIGHTNESS), Reply::Stall);
+    let mut gamma = GET_BRIGHTNESS;
+    gamma[3] = 9;
+    assert_eq!(Session::new().setup(&gamma), Reply::Stall);
+}
+
+#[test]
+fn changed_controls_are_remembered() {
+    let mut session = Session::new();
+    let mut set = GET_BRIGHTNESS;
+    set[..2].copy_from_slice(&[0x21, 0x01]);
+    for value in [5u8, 7] {
+        session.setup(&set);
+        session.data(&[value, 0]);
+    }
+    assert_eq!(session.settings(), [(uvc::Control::Brightness, 7)]);
 }
 
 #[test]

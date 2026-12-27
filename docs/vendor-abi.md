@@ -105,3 +105,20 @@ Recorder parameters, as 32-bit words by byte offset; zero keeps the default:
 
 Stopping the pipeline logs `Vbuf destory pool error`, and a second start in the same
 process hangs. A new process works, so each stream uses its own.
+
+## Image attributes (libisp.so)
+
+`EI_MI_ISP_{Get,Set}{Effect,Awb,Ae}Attr(int device, void *attribute)`, device 0,
+while a pipeline is running. Always read, change and write back.
+
+| Structure | Offset | Field | Values |
+| --- | --- | --- | --- |
+| Effect | 0 | contrast, u8 | neutral 128 |
+| Effect | 1 | saturation, u8 | neutral 128 |
+| Effect | 2 | brightness, i8 | neutral 0 |
+| Effect | 3 | hue, i8 | neutral 0 |
+| Effect | 4 | sharpness, i16 | neutral 0, about -1024 to 1023 |
+| Awb | 0 | mode, i32 | 1 automatic, 0 manual, 2 to 5 presets |
+| Awb | 4 | gains R, Gr, Gb, B, f32 | used in manual mode |
+| Ae | 8 | power line, i32 | 0 off, 1 50 Hz, 2 60 Hz |
+| Ae | 0x28 | backlight, i32 | 1 leaves the image black |

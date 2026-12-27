@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use libloading::Library;
 
+use crate::overlay::{Area, Overlay};
 use crate::{load, VendorError};
 
 pub(crate) const SERVICE: &str = "libcam_svc.so";
@@ -204,6 +205,11 @@ impl Camera {
                 Err(VendorError::Timeout)
             }
         }
+    }
+
+    /// The overlay must be dropped before the camera.
+    pub fn overlay(&self, layer: u32, area: Area) -> Result<Overlay, VendorError> {
+        Overlay::open(&self._libraries[1], self.stream, layer, area)
     }
 
     /// First words of the next frame structure, to check the assumed layout.

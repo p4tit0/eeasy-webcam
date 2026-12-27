@@ -9,7 +9,7 @@ use uvc::Control;
 use crate::Action;
 
 /// A change to apply to the running pipeline or to the motors.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Control(Control, i16),
     Mirror(bool, bool),
@@ -21,11 +21,21 @@ pub enum Command {
     Privacy(bool),
     Gestures(bool),
     Zoom(i16),
+    /// Without control characters, so that it fits in one line.
+    Text(String),
+    ShowText(bool),
+    ShowClock(bool),
+    /// Seconds to add to the camera's time to get the local time.
+    Clock(i64),
 }
 
 impl fmt::Display for Command {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
+            Self::Text(ref text) => write!(formatter, "text {text}"),
+            Self::ShowText(on) => write!(formatter, "show-text {}", u8::from(on)),
+            Self::ShowClock(on) => write!(formatter, "show-clock {}", u8::from(on)),
+            Self::Clock(offset) => write!(formatter, "clock {offset}"),
             Self::Control(control, value) => write!(formatter, "{} {value}", control as u8),
             Self::Mirror(mirror, flip) => {
                 write!(formatter, "mirror {} {}", u8::from(mirror), u8::from(flip))
@@ -59,6 +69,18 @@ impl Command {
         }
         if first == "gestures" {
             return Some(Self::Gestures(words.next()? == "1"));
+        }
+        if let Some(text) = line.strip_prefix("text ") {
+            return Some(Self::Text(text.to_string()));
+        }
+        if first == "show-text" {
+            return Some(Self::ShowText(words.next()? == "1"));
+        }
+        if first == "show-clock" {
+            return Some(Self::ShowClock(words.next()? == "1"));
+        }
+        if first == "clock" {
+            return Some(Self::Clock(words.next()?.parse().ok()?));
         }
         if first == "zoom" {
             return Some(Self::Zoom(words.next()?.parse().ok()?));

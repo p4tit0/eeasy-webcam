@@ -25,6 +25,9 @@ pub mod range {
     pub const ZOOM: (i16, i16) = (100, 400);
 }
 
+/// Characters of the text drawn on the video.
+pub const MAX_TEXT: usize = 64;
+
 /// The number of positions the camera can save.
 pub const PRESETS: u8 = 2;
 
@@ -48,6 +51,9 @@ pub struct Settings {
     /// Hand gestures control the camera while video is being captured.
     pub gestures: Option<bool>,
     pub zoom: Option<i16>,
+    pub text: Option<String>,
+    pub show_text: Option<bool>,
+    pub show_clock: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,6 +73,8 @@ pub enum Request {
     /// Goes to a saved position, counted from 0.
     Recall(u8),
     Save(u8),
+    /// Seconds since 1970 of the local time; the camera has no clock of its own.
+    Clock(i64),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,6 +124,10 @@ mod tests {
             privacy: Some(false),
             gestures: Some(false),
             zoom: Some(i16::MIN),
+            // Each takes six bytes once escaped.
+            text: Some("\u{1}".repeat(MAX_TEXT)),
+            show_text: Some(false),
+            show_clock: Some(false),
         };
         assert!(encode(&Request::Set(full.clone())).unwrap().len() <= MAX_MESSAGE);
         assert!(encode(&Response::Settings(full)).unwrap().len() <= MAX_MESSAGE);

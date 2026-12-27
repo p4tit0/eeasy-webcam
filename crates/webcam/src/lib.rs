@@ -1,23 +1,28 @@
 //! Request handling of the webcam, independent of the camera hardware.
 
 use std::io::{self, Read, Write};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use protocol::{range as limits, Request, Response, Settings, PRESETS};
+use protocol::{range as limits, Request, Response, Settings, MAX_TEXT, PRESETS};
 use uvc::{Control, Controls, Mode, Negotiation, Range, Reply, Setup};
 
 mod blank;
+mod clock;
 pub mod functionfs;
 mod gestures;
 mod image;
 mod remote;
 mod settings;
+mod text;
 mod tracking;
 
 pub use blank::blank_jpeg;
+pub use clock::format_time;
 pub use gestures::Gestures;
 pub use image::Image;
 pub use remote::{key_event, Action, Remote};
 pub use settings::{load, save, Command};
+pub use text::{outlined, render, Bitmap};
 pub use tracking::{hand, select, Mode as TrackingMode, Target, Tracker};
 
 use settings::field;
@@ -52,6 +57,8 @@ pub struct Session {
     controls: Controls,
     pending: Option<Setup>,
     settings: Settings,
+    /// Kept only until the camera restarts.
+    clock: Option<i64>,
 }
 
 impl Session {
@@ -62,6 +69,7 @@ impl Session {
             controls: Controls::new(&CONTROLS),
             pending: None,
             settings: Settings::default(),
+            clock: None,
         }
     }
 
@@ -84,6 +92,9 @@ impl Session {
         all.privacy.get_or_insert(false);
         all.gestures.get_or_insert(false);
         all.zoom.get_or_insert(limits::ZOOM.0);
+        all.text.get_or_insert_with(String::new);
+        all.show_text.get_or_insert(false);
+        all.show_clock.get_or_insert(false);
         all
     }
 
@@ -107,6 +118,10 @@ impl Session {
         commands.extend(settings.privacy.map(Command::Privacy));
         commands.extend(settings.gestures.map(Command::Gestures));
         commands.extend(settings.zoom.map(Command::Zoom));
+        commands.extend(self.clock.map(Command::Clock));
+        commands.extend(settings.text.map(Command::Text));
+        commands.extend(settings.show_text.map(Command::ShowText));
+        commands.extend(settings.show_clock.map(Command::ShowClock));
         commands
     }
 
@@ -149,6 +164,23 @@ impl Session {
             self.settings.zoom = Some(percent);
             commands.push(Command::Zoom(percent));
         }
+        if let Some(text) = new.text {
+            let text: String = text
+                .chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .take(MAX_TEXT)
+                .collect();
+            self.settings.text = Some(text.clone());
+            commands.push(Command::Text(text));
+        }
+        if let Some(on) = new.show_text {
+            self.settings.show_text = Some(on);
+            commands.push(Command::ShowText(on));
+        }
+        if let Some(on) = new.show_clock {
+            self.settings.show_clock = Some(on);
+            commands.push(Command::ShowClock(on));
+        }
         commands
     }
 
@@ -165,6 +197,9 @@ impl Session {
                 Command::Privacy(false),
                 Command::Gestures(false),
                 Command::Zoom(limits::ZOOM.0),
+                Command::Text(String::new()),
+                Command::ShowText(false),
+                Command::ShowClock(false),
             ])
             .collect()
     }
@@ -207,6 +242,12 @@ impl Session {
             }
             Ok(Request::Recall(_) | Request::Save(_)) => {
                 Response::Error("no such position".to_string())
+            }
+            Ok(Request::Clock(local)) => {
+                let offset = local.saturating_sub(unix_time());
+                self.clock = Some(offset);
+                commands = vec![Command::Clock(offset)];
+                Response::Done
             }
             Err(error) => Response::Error(error.to_string()),
         };
@@ -278,6 +319,12 @@ pub fn bounded(pan: i16, tilt: i16, position: (i32, i32)) -> (i16, i16) {
         within(pan, position.0, PAN_RANGE),
         within(tilt, position.1, TILT_RANGE),
     )
+}
+
+pub fn unix_time() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs() as i64)
 }
 
 /// The centred part of the sensor, as left, top, width and height, that shows the

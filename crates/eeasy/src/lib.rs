@@ -13,7 +13,7 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 
 const TRACKING: [&str; 3] = ["off", "person", "face"];
 
-pub const NAMES: [&str; 14] = [
+pub const NAMES: [&str; 17] = [
     "brightness",
     "contrast",
     "saturation",
@@ -28,6 +28,9 @@ pub const NAMES: [&str; 14] = [
     "privacy",
     "gestures",
     "zoom",
+    "text",
+    "show-text",
+    "show-clock",
 ];
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -52,9 +55,12 @@ impl Camera {
         let device = info.open().wait().map_err(|error| {
             format!("cannot open the camera: {error} (on Linux, install the udev rule)")
         })?;
-        Ok(Self {
+        let camera = Self {
             interface: device.claim_interface(number).wait()?,
-        })
+        };
+        // The camera has no clock; an older program just answers with an error.
+        camera.request(&Request::Clock(local_time()))?;
+        Ok(camera)
     }
 
     pub fn request(&self, request: &Request) -> Result<Response, Error> {
@@ -90,6 +96,11 @@ impl Camera {
     }
 }
 
+/// Seconds since 1970 as the local clock reads them.
+fn local_time() -> i64 {
+    chrono::Local::now().naive_local().and_utc().timestamp()
+}
+
 fn number<'a>(settings: &'a mut Settings, name: &str) -> Option<&'a mut Option<i16>> {
     Some(match name {
         "brightness" => &mut settings.brightness,
@@ -110,6 +121,8 @@ fn switch<'a>(settings: &'a mut Settings, name: &str) -> Option<&'a mut Option<b
         "mirror" => Some(&mut settings.mirror),
         "flip" => Some(&mut settings.flip),
         "privacy" => Some(&mut settings.privacy),
+        "show-text" => Some(&mut settings.show_text),
+        "show-clock" => Some(&mut settings.show_clock),
         "gestures" => Some(&mut settings.gestures),
         _ => None,
     }
@@ -128,7 +141,9 @@ pub fn parse(words: &[String]) -> Result<Settings, String> {
             "off" => Some(false),
             _ => None,
         };
-        if name == "tracking" {
+        if name == "text" {
+            settings.text = Some(value.to_string());
+        } else if name == "tracking" {
             let mode = TRACKING.iter().position(|&mode| mode == value);
             settings.tracking = Some(mode.ok_or_else(invalid)? as i16);
         } else if let Some(field) = switch(&mut settings, name) {
@@ -151,7 +166,9 @@ pub fn describe(settings: &Settings) -> String {
     NAMES
         .iter()
         .filter_map(|&name| {
-            let value = if name == "tracking" {
+            let value = if name == "text" {
+                settings.text.clone()?
+            } else if name == "tracking" {
                 let mode = usize::try_from(settings.tracking?).ok()?;
                 (*TRACKING.get(mode)?).to_string()
             } else if let Some(field) = switch(&mut settings, name) {

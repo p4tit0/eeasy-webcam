@@ -2,6 +2,7 @@ pub mod capture;
 pub mod detector;
 pub mod encoder;
 pub mod image;
+pub mod overlay;
 pub mod zoom;
 
 use libloading::os::unix::{Library as UnixLibrary, RTLD_GLOBAL, RTLD_LAZY};

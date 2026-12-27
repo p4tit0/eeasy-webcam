@@ -37,6 +37,9 @@ fn merge(older: &mut Settings, newer: Settings) {
     older.privacy = newer.privacy.or(older.privacy);
     older.gestures = newer.gestures.or(older.gestures);
     older.zoom = newer.zoom.or(older.zoom);
+    older.text = newer.text.or(older.text.take());
+    older.show_text = newer.show_text.or(older.show_text);
+    older.show_clock = newer.show_clock.or(older.show_clock);
 }
 
 pub enum Update {

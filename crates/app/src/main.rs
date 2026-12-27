@@ -3,7 +3,7 @@
 
 use eeasy_app::{start, Link, Update};
 use eframe::egui;
-use protocol::{range, Request, Settings, PRESETS};
+use protocol::{range, Request, Settings, MAX_TEXT, PRESETS};
 
 const PAN_STEP: i16 = 200;
 const TILT_STEP: i16 = 100;
@@ -139,6 +139,22 @@ impl App {
         ui.small("Sinal de OK liga o rastreamento; joinha alterna a privacidade.");
     }
 
+    fn captions(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Textos no vídeo");
+        let mut text = self.settings.text.clone().unwrap_or_default();
+        let field = egui::TextEdit::singleline(&mut text)
+            .hint_text("Texto livre")
+            .char_limit(MAX_TEXT);
+        if ui.add(field).changed() {
+            self.settings.text = Some(text.clone());
+            self.set(|settings| settings.text = Some(text));
+        }
+        ui.horizontal(|ui| {
+            self.switch(ui, "Mostrar texto", |s| &mut s.show_text);
+            self.switch(ui, "Mostrar data e hora", |s| &mut s.show_clock);
+        });
+    }
+
     fn movement(&mut self, ui: &mut egui::Ui) {
         ui.heading("Movimento");
         let step = |pan, tilt| Request::Move { pan, tilt };
@@ -182,6 +198,8 @@ impl eframe::App for App {
                 self.image(ui);
                 ui.separator();
                 self.behaviour(ui);
+                ui.separator();
+                self.captions(ui);
                 ui.separator();
                 self.movement(ui);
                 ui.separator();

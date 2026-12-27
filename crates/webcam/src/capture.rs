@@ -8,14 +8,16 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
+use ab_glyph::FontVec;
 use uvc::Mode;
 use vendor::detector::{Detections, Detector};
 use vendor::encoder::{is_jpeg, Encoder};
 use vendor::image::Isp;
+use vendor::overlay::{Area, Overlay};
 use vendor::zoom::Cropper;
 use webcam::{
-    hand, read_frame, select, write_frame, zoom_rect, Command as Change, Image, Target,
-    TrackingMode,
+    format_time, hand, read_frame, render, select, unix_time, write_frame, zoom_rect,
+    Command as Change, Image, Target, TrackingMode,
 };
 
 pub const COMMAND: &str = "capture";
@@ -44,12 +46,14 @@ pub fn serve(width: u32, height: u32, fps: u32) -> io::Result<()> {
     let changes = receive_changes();
     let mut mode = TrackingMode::Off;
     let mut gestures = false;
-    // Declared after the encoder so that it is stopped before the pipeline.
+    // Declared after the encoder so that they are stopped before the pipeline.
+    let mut captions = Captions::new(width, height);
     let mut detector: Option<(Detector, Receiver<Detections>)> = None;
     loop {
         let frame = encoder.next(FRAME_TIMEOUT).map_err(io::Error::other)?;
         // Applied only once frames flow, so the pipeline start cannot undo them.
         for change in changes.try_iter() {
+            let name = change.to_string();
             let result = match change {
                 Change::Control(control, value) => match image.apply(control, value) {
                     Some(patch) => isp.apply(&patch),
@@ -58,6 +62,22 @@ pub fn serve(width: u32, height: u32, fps: u32) -> io::Result<()> {
                 Change::Mirror(mirror, flip) => encoder.mirror(mirror, flip),
                 Change::Zoom(percent) => cropper.zoom((percent > 100).then(|| zoom_rect(percent))),
                 Change::Move(..) | Change::Stop | Change::Pointer(_) | Change::Privacy(_) => Ok(()),
+                Change::Text(text) => {
+                    captions.text = text;
+                    Ok(())
+                }
+                Change::ShowText(on) => {
+                    captions.show_text = on;
+                    Ok(())
+                }
+                Change::ShowClock(on) => {
+                    captions.show_clock = on;
+                    Ok(())
+                }
+                Change::Clock(offset) => {
+                    captions.clock = Some(offset);
+                    Ok(())
+                }
                 Change::Tracking(value) => {
                     mode = TrackingMode::from(value);
                     Ok(())
@@ -68,8 +88,11 @@ pub fn serve(width: u32, height: u32, fps: u32) -> io::Result<()> {
                 }
             };
             if let Err(error) = result {
-                eprintln!("{change}: {error}");
+                eprintln!("{name}: {error}");
             }
+        }
+        if let Err(error) = captions.update(&encoder) {
+            eprintln!("text: {error}");
         }
         if mode != TrackingMode::Off || gestures {
             // Started on first use: it cannot be restarted in this process.
@@ -89,6 +112,105 @@ pub fn serve(width: u32, height: u32, fps: u32) -> io::Result<()> {
         if is_jpeg(&frame) && write_frame(&mut output, &frame).is_err() {
             return Ok(());
         }
+    }
+}
+
+const FONT: &str = "/etc/SourceHanSansCN-Normal.ttf";
+
+/// The text at the bottom left and the time at the bottom right.
+struct Captions {
+    frame: (u32, u32),
+    text: String,
+    show_text: bool,
+    show_clock: bool,
+    clock: Option<i64>,
+    font: Option<FontVec>,
+    shown: [(String, Option<Overlay>); 2],
+}
+
+impl Captions {
+    fn new(width: u32, height: u32) -> Self {
+        Self {
+            frame: (width, height),
+            text: String::new(),
+            show_text: false,
+            show_clock: false,
+            clock: None,
+            font: None,
+            shown: Default::default(),
+        }
+    }
+
+    fn update(&mut self, encoder: &Encoder) -> io::Result<()> {
+        let text = if self.show_text {
+            self.text.clone()
+        } else {
+            String::new()
+        };
+        let time = match self.clock {
+            Some(offset) if self.show_clock => format_time(unix_time() + offset),
+            _ => String::new(),
+        };
+        for (slot, wanted) in [text, time].into_iter().enumerate() {
+            if self.shown[slot].0 != wanted {
+                // Kept even on failure, so that it is not retried on every frame.
+                self.shown[slot].0.clone_from(&wanted);
+                self.draw(encoder, slot, &wanted)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn draw(&mut self, encoder: &Encoder, slot: usize, text: &str) -> io::Result<()> {
+        if text.is_empty() {
+            self.shown[slot].1 = None;
+            return Ok(());
+        }
+        if self.font.is_none() {
+            let data = std::fs::read(FONT)?;
+            self.font = Some(FontVec::try_from_vec(data).map_err(io::Error::other)?);
+        }
+        let Some(font) = &self.font else {
+            return Ok(());
+        };
+        let (width, height) = self.frame;
+        let margin = (height / 40).next_multiple_of(16);
+        // The time has the right third to itself.
+        let room = if slot == 0 {
+            width * 2 / 3 - margin
+        } else {
+            width / 2
+        };
+        let Some(bitmap) = render(font, text, height as f32 / 24.0, room) else {
+            self.shown[slot].1 = None;
+            return Ok(());
+        };
+        let left = if slot == 0 {
+            margin
+        } else {
+            (width - margin - bitmap.width) & !15
+        };
+        let area = Area {
+            x: left,
+            y: (height - margin - bitmap.height) & !15,
+            width: bitmap.width,
+            height: bitmap.height,
+        };
+        if self.shown[slot]
+            .1
+            .as_ref()
+            .is_none_or(|overlay| overlay.area() != area)
+        {
+            self.shown[slot].1 = None;
+            let overlay = encoder
+                .overlay(slot as u32, area)
+                .map_err(io::Error::other)?;
+            self.shown[slot].1 = Some(overlay);
+        }
+        if let Some(overlay) = &mut self.shown[slot].1 {
+            overlay.draw(&bitmap.pixels).map_err(io::Error::other)?;
+        }
+        Ok(())
     }
 }
 
@@ -177,8 +299,9 @@ impl Capture {
         self.detecting
     }
 
-    pub fn set(&mut self, change: Change) {
-        if matches!(change, Change::Tracking(mode) if mode != 0) || change == Change::Gestures(true)
+    pub fn set(&mut self, change: &Change) {
+        if matches!(change, Change::Tracking(mode) if *mode != 0)
+            || *change == Change::Gestures(true)
         {
             self.detecting = true;
         }

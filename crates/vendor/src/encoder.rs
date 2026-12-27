@@ -7,6 +7,7 @@ use libloading::Library;
 use crate::capture::{
     check, stock_app_running, symbol, SourceParameters, StreamFn, DEVICE, SERVICE, VIDEO,
 };
+use crate::overlay::{Area, Overlay};
 use crate::{load, VendorError};
 
 const RECORDER: &str = "librecorder.so";
@@ -174,6 +175,11 @@ impl Encoder {
         // SAFETY: the stream is valid for as long as the encoder.
         let code = unsafe { (self.set_mirror)(self.stream, mirror.into(), flip.into()) };
         check("video_stream_set_mirror", code)
+    }
+
+    /// The overlay must be dropped before the encoder.
+    pub fn overlay(&self, layer: u32, area: Area) -> Result<Overlay, VendorError> {
+        Overlay::open(&self._libraries[1], self.stream, layer, area)
     }
 
     /// The next compressed frame.

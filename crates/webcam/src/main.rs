@@ -152,8 +152,8 @@ impl Pointing {
         }
     }
 
-    fn command(&mut self, command: Command) {
-        match command {
+    fn command(&mut self, command: &Command) {
+        match *command {
             Command::Move(pan, tilt) => {
                 self.tracker.moved(pan, tilt, Instant::now());
                 self.run(pan, tilt);
@@ -209,6 +209,11 @@ fn pressed(action: Action, session: &Session) -> Option<Settings> {
         }
         Action::Privacy => change.privacy = now.privacy.map(|on| !on),
         Action::Mirror => change.mirror = now.mirror.map(|on| !on),
+        Action::Text => {
+            let shown = now.show_text == Some(true) || now.show_clock == Some(true);
+            change.show_text = Some(!shown);
+            change.show_clock = Some(!shown);
+        }
         Action::Brightness(step) => change.brightness = now.brightness.map(|value| value + step),
         Action::Zoom(step) => change.zoom = now.zoom.map(|value| value + step),
         _ => return None,
@@ -246,7 +251,7 @@ fn open(session: &Session, waiting: Option<Capture>) -> io::Result<Capture> {
         None => Capture::start(mode)?,
     };
     for change in session.commands() {
-        capture.set(change);
+        capture.set(&change);
     }
     Ok(capture)
 }
@@ -328,14 +333,14 @@ fn run(control: &str, ready_file: &str, node_file: &str) -> io::Result<()> {
             }
         }
         for change in changes {
-            pointing.command(change);
+            pointing.command(&change);
             if !matches!(
                 change,
                 Command::Move(..) | Command::Stop | Command::Pointer(_)
             ) {
                 saver.changed();
                 if let Some(running) = &mut capture {
-                    running.set(change);
+                    running.set(&change);
                 }
             }
         }
@@ -352,7 +357,7 @@ fn run(control: &str, ready_file: &str, node_file: &str) -> io::Result<()> {
                     if let Some(change) = session.data(&data) {
                         saver.changed();
                         if let Some(running) = &mut capture {
-                            running.set(change);
+                            running.set(&change);
                         }
                     }
                 }
@@ -367,7 +372,7 @@ fn run(control: &str, ready_file: &str, node_file: &str) -> io::Result<()> {
                 Some(Event::StreamOff | Event::Disconnect) => {
                     starting = false;
                     stop(&mut gadget, &mut capture);
-                    pointing.command(Command::Stop);
+                    pointing.command(&Command::Stop);
                 }
                 Some(Event::Connect) | None => {}
             }

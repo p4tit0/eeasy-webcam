@@ -26,6 +26,7 @@ target/release/eeasy info
 | `privacy` | on or off |
 | `gestures` | on or off, off by default |
 | `zoom` | 100 to 400, percent of the full view |
+| `step` | 10 to 1000, motor steps of one tap of an arrow (up and down take half) |
 | `text` | up to 64 characters |
 | `show-text`, `show-clock` | on or off, off by default |
 
@@ -85,7 +86,7 @@ after tracking was used, the video is plain grey for that long.
 
 | Key | Action |
 | --- | --- |
-| Arrows | move while held |
+| Arrows | tap: one step; hold: move until released |
 | OK | face the front |
 | AI | tracking: off, person, face |
 | Power | privacy: black video |

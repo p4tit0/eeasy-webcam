@@ -13,7 +13,7 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 
 const TRACKING: [&str; 3] = ["off", "person", "face"];
 
-pub const NAMES: [&str; 17] = [
+pub const NAMES: [&str; 18] = [
     "brightness",
     "contrast",
     "saturation",
@@ -31,6 +31,7 @@ pub const NAMES: [&str; 17] = [
     "text",
     "show-text",
     "show-clock",
+    "step",
 ];
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -112,6 +113,7 @@ fn number<'a>(settings: &'a mut Settings, name: &str) -> Option<&'a mut Option<i
         "white-balance" => &mut settings.white_balance,
         "white-balance-auto" => &mut settings.white_balance_auto,
         "zoom" => &mut settings.zoom,
+        "step" => &mut settings.step,
         _ => return None,
     })
 }

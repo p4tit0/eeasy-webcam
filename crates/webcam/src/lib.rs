@@ -3,7 +3,7 @@
 use std::io::{self, Read, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use protocol::{range as limits, Request, Response, Settings, MAX_TEXT, PRESETS};
+use protocol::{range as limits, Request, Response, Settings, DEFAULT_STEP, MAX_TEXT, PRESETS};
 use uvc::{Control, Controls, Mode, Negotiation, Range, Reply, Setup};
 
 mod blank;
@@ -95,6 +95,7 @@ impl Session {
         all.text.get_or_insert_with(String::new);
         all.show_text.get_or_insert(false);
         all.show_clock.get_or_insert(false);
+        all.step.get_or_insert(DEFAULT_STEP);
         all
     }
 
@@ -122,6 +123,7 @@ impl Session {
         commands.extend(settings.text.map(Command::Text));
         commands.extend(settings.show_text.map(Command::ShowText));
         commands.extend(settings.show_clock.map(Command::ShowClock));
+        commands.extend(settings.step.map(Command::Step));
         commands
     }
 
@@ -181,6 +183,11 @@ impl Session {
             self.settings.show_clock = Some(on);
             commands.push(Command::ShowClock(on));
         }
+        if let Some(steps) = new.step {
+            let steps = steps.clamp(limits::STEP.0, limits::STEP.1);
+            self.settings.step = Some(steps);
+            commands.push(Command::Step(steps));
+        }
         commands
     }
 
@@ -200,6 +207,7 @@ impl Session {
                 Command::Text(String::new()),
                 Command::ShowText(false),
                 Command::ShowClock(false),
+                Command::Step(DEFAULT_STEP),
             ])
             .collect()
     }

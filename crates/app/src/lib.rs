@@ -16,6 +16,8 @@ pub fn coalesce(requests: Vec<Request>) -> Vec<Request> {
     for request in requests {
         match (joined.last_mut(), request) {
             (Some(Request::Set(older)), Request::Set(newer)) => merge(older, newer),
+            // A newer movement replaces the one the motors would still be doing.
+            (Some(older @ Request::Move { .. }), newer @ Request::Move { .. }) => *older = newer,
             (_, request) => joined.push(request),
         }
     }
@@ -40,6 +42,7 @@ fn merge(older: &mut Settings, newer: Settings) {
     older.text = newer.text.or(older.text.take());
     older.show_text = newer.show_text.or(older.show_text);
     older.show_clock = newer.show_clock.or(older.show_clock);
+    older.step = newer.step.or(older.step);
 }
 
 pub enum Update {

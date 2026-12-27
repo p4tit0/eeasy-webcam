@@ -8,7 +8,7 @@ const RELEASED: i32 = 0;
 // Sent every 140 ms or so while a key stays down.
 const REPEATED: i32 = 2;
 
-// How far an arrow goes if its release is lost; the motors have no end sensors.
+// How far a held arrow goes if its release is lost; the motors have no end sensors.
 const PAN_STEPS: i16 = 3000;
 const TILT_STEPS: i16 = 900;
 const BRIGHTNESS_STEP: i16 = 8;
@@ -18,6 +18,8 @@ const HOLD_TO_SAVE: Duration = Duration::from_secs(2);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Move(i16, i16),
+    /// A tap of an arrow: the direction of one step.
+    Step(i16, i16),
     Release,
     Centre,
     Tracking,
@@ -44,6 +46,8 @@ pub fn key_event(event: &[u8; 16]) -> Option<(u16, i32)> {
 #[derive(Default)]
 pub struct Remote {
     held: [Option<Instant>; 2],
+    /// The arrow that is being held, not just tapped.
+    moving: Option<u16>,
 }
 
 impl Remote {
@@ -65,11 +69,28 @@ impl Remote {
                 _ => None,
             };
         }
+        let arrow = match code {
+            103 => Some((0, 1)),
+            108 => Some((0, -1)),
+            105 => Some((-1, 0)),
+            106 => Some((1, 0)),
+            _ => None,
+        };
+        if let Some((pan, tilt)) = arrow {
+            return match value {
+                PRESSED => Some(Action::Step(pan, tilt)),
+                REPEATED if self.moving != Some(code) => {
+                    self.moving = Some(code);
+                    Some(Action::Move(pan * PAN_STEPS, tilt * TILT_STEPS))
+                }
+                RELEASED => self
+                    .moving
+                    .take_if(|held| *held == code)
+                    .map(|_| Action::Release),
+                _ => None,
+            };
+        }
         let action = match code {
-            103 => Action::Move(0, TILT_STEPS),
-            108 => Action::Move(0, -TILT_STEPS),
-            105 => Action::Move(-PAN_STEPS, 0),
-            106 => Action::Move(PAN_STEPS, 0),
             28 => Action::Centre,
             30 => Action::Tracking,
             128 => Action::Privacy,
@@ -84,7 +105,6 @@ impl Remote {
         match value {
             PRESSED => Some(action),
             REPEATED if matches!(action, Action::Brightness(_) | Action::Zoom(_)) => Some(action),
-            RELEASED if matches!(action, Action::Move(..)) => Some(Action::Release),
             _ => None,
         }
     }

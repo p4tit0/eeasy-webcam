@@ -17,13 +17,21 @@ fn only_key_events_are_read() {
 }
 
 #[test]
-fn arrows_move_until_released() {
+fn a_tap_of_an_arrow_is_one_step() {
     let now = Instant::now();
     let mut remote = Remote::default();
-    assert_eq!(remote.key(105, 1, now), Some(Action::Move(-3000, 0)));
-    assert_eq!(remote.key(105, 2, now), None);
-    assert_eq!(remote.key(105, 0, now), Some(Action::Release));
-    assert_eq!(remote.key(103, 1, now), Some(Action::Move(0, 900)));
+    assert_eq!(remote.key(105, 1, now), Some(Action::Step(-1, 0)));
+    assert_eq!(remote.key(105, 0, now), None);
+}
+
+#[test]
+fn a_held_arrow_moves_until_released() {
+    let now = Instant::now();
+    let mut remote = Remote::default();
+    assert_eq!(remote.key(103, 1, now), Some(Action::Step(0, 1)));
+    assert_eq!(remote.key(103, 2, now), Some(Action::Move(0, 900)));
+    assert_eq!(remote.key(103, 2, now), None);
+    assert_eq!(remote.key(103, 0, now), Some(Action::Release));
 }
 
 #[test]

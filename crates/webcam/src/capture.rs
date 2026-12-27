@@ -63,7 +63,11 @@ pub fn serve(width: u32, height: u32, fps: u32) -> io::Result<()> {
                 Change::Zoom(percent) => {
                     cropper.zoom((percent > 100).then(|| zoom_rect(percent, (width, height))))
                 }
-                Change::Move(..) | Change::Stop | Change::Pointer(_) | Change::Privacy(_) => Ok(()),
+                Change::Move(..)
+                | Change::Stop
+                | Change::Pointer(_)
+                | Change::Privacy(_)
+                | Change::Step(_) => Ok(()),
                 Change::Text(text) => {
                     captions.text = text;
                     Ok(())

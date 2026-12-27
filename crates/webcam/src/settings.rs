@@ -27,6 +27,8 @@ pub enum Command {
     ShowClock(bool),
     /// Seconds to add to the camera's time to get the local time.
     Clock(i64),
+    /// Only kept, for the arrows of the remote.
+    Step(i16),
 }
 
 impl fmt::Display for Command {
@@ -35,6 +37,7 @@ impl fmt::Display for Command {
             Self::Text(ref text) => write!(formatter, "text {text}"),
             Self::ShowText(on) => write!(formatter, "show-text {}", u8::from(on)),
             Self::ShowClock(on) => write!(formatter, "show-clock {}", u8::from(on)),
+            Self::Step(steps) => write!(formatter, "step {steps}"),
             Self::Clock(offset) => write!(formatter, "clock {offset}"),
             Self::Control(control, value) => write!(formatter, "{} {value}", control as u8),
             Self::Mirror(mirror, flip) => {
@@ -78,6 +81,9 @@ impl Command {
         }
         if first == "show-clock" {
             return Some(Self::ShowClock(words.next()? == "1"));
+        }
+        if first == "step" {
+            return Some(Self::Step(words.next()?.parse().ok()?));
         }
         if first == "clock" {
             return Some(Self::Clock(words.next()?.parse().ok()?));

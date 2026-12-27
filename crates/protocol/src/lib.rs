@@ -21,9 +21,13 @@ pub mod range {
     pub const SHARPNESS: (i16, i16) = (0, 8);
     pub const POWER_LINE: (i16, i16) = (0, 2);
     pub const WHITE_BALANCE: (i16, i16) = (2800, 6500);
+    /// Motor steps of one tap of an arrow to the side; up and down take half.
+    pub const STEP: (i16, i16) = (10, 1000);
     /// Percent of the full view.
     pub const ZOOM: (i16, i16) = (100, 400);
 }
+
+pub const DEFAULT_STEP: i16 = 200;
 
 /// Characters of the text drawn on the video.
 pub const MAX_TEXT: usize = 64;
@@ -54,6 +58,7 @@ pub struct Settings {
     pub text: Option<String>,
     pub show_text: Option<bool>,
     pub show_clock: Option<bool>,
+    pub step: Option<i16>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,6 +133,7 @@ mod tests {
             text: Some("\u{1}".repeat(MAX_TEXT)),
             show_text: Some(false),
             show_clock: Some(false),
+            step: Some(i16::MIN),
         };
         assert!(encode(&Request::Set(full.clone())).unwrap().len() <= MAX_MESSAGE);
         assert!(encode(&Response::Settings(full)).unwrap().len() <= MAX_MESSAGE);

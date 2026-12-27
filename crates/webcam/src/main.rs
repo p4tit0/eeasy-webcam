@@ -11,7 +11,7 @@ use std::process::ExitCode;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use protocol::Settings;
+use protocol::{Settings, DEFAULT_STEP};
 use webcam::{
     blank_jpeg, load, response, save, Action, Command, Gestures, Session, Target, Tracker,
 };
@@ -327,6 +327,10 @@ fn run(control: &str, ready_file: &str, node_file: &str) -> io::Result<()> {
             actions.extend(codes.into_iter().filter_map(|code| gestures.seen(code)));
         }
         for action in actions {
+            if let Action::Step(pan, tilt) = action {
+                let step = session.effective().step.unwrap_or(DEFAULT_STEP);
+                pointing.command(&Command::Move(pan * step, tilt * (step / 2)));
+            }
             pointing.remote(action);
             if let Some(change) = pressed(action, &session) {
                 changes.extend(session.apply(&change));

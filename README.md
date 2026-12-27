@@ -23,6 +23,11 @@ name may have different hardware.
 
 The microphone is not supported.
 
+## Download
+
+The [latest release](https://github.com/p4tit0/eeasy-webcam/releases/latest) has
+the application for Linux and Windows, which keeps itself updated.
+
 ## Use
 
 | Document | Content |

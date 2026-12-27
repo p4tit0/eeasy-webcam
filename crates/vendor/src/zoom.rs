@@ -25,7 +25,7 @@ impl Cropper {
         })
     }
 
-    /// Shows only the given left, top, width and height of the sensor.
+    /// Shows only the given left, top, width and height of the frame.
     pub fn zoom(&self, rect: Option<[u32; 4]>) -> Result<(), VendorError> {
         let mut crop = [0; 8];
         if let Some(rect) = rect {

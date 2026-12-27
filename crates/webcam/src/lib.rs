@@ -327,21 +327,19 @@ pub fn unix_time() -> i64 {
         .map_or(0, |since| since.as_secs() as i64)
 }
 
-/// The centred part of the sensor, as left, top, width and height, that shows the
-/// view magnified to `percent`.
-pub fn zoom_rect(percent: i16) -> [u32; 4] {
+/// The centred part of a frame, as left, top, width and height, that shows the view
+/// magnified to `percent`. A crop that leaves the frame stops the video.
+pub fn zoom_rect(percent: i16, (frame_width, frame_height): (u32, u32)) -> [u32; 4] {
     let percent = percent.clamp(limits::ZOOM.0, limits::ZOOM.1) as u32;
-    let width = (SENSOR.0 * 100 / percent) & !15;
-    let height = (width * SENSOR.1 / SENSOR.0) & !1;
+    let width = (frame_width * 100 / percent) & !15;
+    let height = (width * frame_height / frame_width) & !7;
     [
-        ((SENSOR.0 - width) / 2) & !1,
-        ((SENSOR.1 - height) / 2) & !1,
+        ((frame_width - width) / 2) & !1,
+        ((frame_height - height) / 2) & !1,
         width,
         height,
     ]
 }
-
-const SENSOR: (u32, u32) = (2560, 1440);
 
 /// The driver's movement: pan direction and steps, then tilt direction and steps.
 /// The limits are the longest movements of the vendor application.

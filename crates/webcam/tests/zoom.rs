@@ -2,11 +2,16 @@ use protocol::{decode, Response, Settings};
 use webcam::{zoom_rect, Command, Session};
 
 #[test]
-fn the_crop_stays_centred() {
-    assert_eq!(zoom_rect(100), [0, 0, 2560, 1440]);
-    assert_eq!(zoom_rect(200), [640, 360, 1280, 720]);
-    assert_eq!(zoom_rect(400), [960, 540, 640, 360]);
-    assert_eq!(zoom_rect(i16::MAX), zoom_rect(400));
+fn the_crop_stays_centred_and_inside_the_frame() {
+    assert_eq!(zoom_rect(200, (2560, 1440)), [640, 360, 1280, 720]);
+    assert_eq!(zoom_rect(200, (1920, 1080)), [480, 272, 960, 536]);
+    for frame in [(1280, 720), (1920, 1080), (2560, 1440)] {
+        for percent in 100..=400 {
+            let [left, top, width, height] = zoom_rect(percent, frame);
+            assert!(left + width <= frame.0 && top + height <= frame.1);
+        }
+        assert_eq!(zoom_rect(i16::MAX, frame), zoom_rect(400, frame));
+    }
 }
 
 #[test]

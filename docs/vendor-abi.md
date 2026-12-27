@@ -1,0 +1,55 @@
+# Vendor capture interface
+
+Recovered from the camera libraries with `llvm-objdump -d --triple=thumbv7`.
+ARM 32-bit, AAPCS with hard float. Addresses are file offsets in each library.
+
+## Sequence
+
+| # | Library | Signature | Evidence |
+|---|---|---|---|
+| 1 | `libcam_svc.so` | `int camera_load_conf(void)` | entry `0x2824` overwrites `r0`; reads `/data/camera.conf` |
+| 2 | `libcam_svc.so` | `buf_pool_init(void)` | entry `0x9234`; app calls it after loading the configuration (`0x15c80`) |
+| 3 | `libvideo.so` | `void *video_stream_create(void)` | `0x3310` allocates and returns the handle, null on failure |
+| 4 | `libvideo.so` | `int video_stream_set_camera_source(void *stream, const char *device)` | `0x2348`; the name is matched with `strcmp` |
+| 5 | `libvideo.so` | `int video_stream_set_src_para(void *stream, const struct src_para *para)` | `0x24b4` |
+| 6 | `libvideo.so` | `int video_stream_set_rotate(void *stream, int rotation)` | 0, 1 or 3 in `libcampan_svc.so` `0x726e` |
+| 7 | `libvideo.so` | `int video_stream_start_camera(void *stream)` | non-zero is an error |
+| 8 | `libvideo.so` | `int video_stream_set_frame_cb(void *stream, const struct frame_cb *cb)` | `0x2fec` |
+| 9 | `libvideo.so` | `video_stream_return_frame(void *frame)` | `libcampan_svc.so` `0x7396` |
+| 10 | `libvideo.so` | `video_stream_stop_camera(void *stream)`, `video_stream_release(void *stream)` | `nv12_record_stop` in `libuvc.so` |
+
+Steps 3 to 8 follow `nv12_record_start` (`libuvc.so` `0x326c`) and
+`campan_svc_media::start` (`libcampan_svc.so` `0x7218`), which agree.
+
+## Structures
+
+```c
+struct frame_cb {
+    int type;                             /* 2 */
+    void *context;
+    int (*callback)(void *context, void *frame); /* return 0 */
+};
+
+struct src_para {        /* 48 bytes, zero means "keep the default" */
+    uint32_t height;
+    uint32_t width;
+    uint32_t fps;
+    float    fps_float;
+    uint32_t unknown[8];
+};
+```
+
+## Devices
+
+The webcam stream of the original app uses `ippu-0-0-1-0-201001` at 2560x1440.
+`/data/camera.conf` names a second device, `ippu-0-2-1-0-201001`, at 1888x1062.
+
+## To confirm on the camera
+
+- Layout of the frame passed to the callback (size, addresses, planes).
+- `height` before `width` in `src_para`.
+- Whether `update_sns_type` is needed before the source starts.
+- Return values of steps 1 and 2.
+- Cleanup: `buf_pool_deinit` is empty; `mdp_sys_deinit` exists.
+
+Frames must be returned, or the pipeline runs out of buffers.

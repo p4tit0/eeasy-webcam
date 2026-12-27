@@ -38,6 +38,9 @@ Some systems cache UVC values and keep showing the old one after `eeasy set`.
 target/release/eeasy move 300 0     # right
 target/release/eeasy move 0 -100    # down
 target/release/eeasy stop
+target/release/eeasy centre     # face the front
+target/release/eeasy save 1     # remember this position (1 or 2)
+target/release/eeasy goto 1
 ```
 
 Values are motor steps relative to the current position, positive to the right

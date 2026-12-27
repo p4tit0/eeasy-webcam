@@ -1,0 +1,105 @@
+//! Talks to the camera from a thread of its own, so that the window never waits.
+
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::thread;
+use std::time::Duration;
+
+use eeasy::Camera;
+use protocol::{Request, Response, Settings};
+
+// Picks up what the remote and the gestures change.
+const POLL: Duration = Duration::from_secs(1);
+
+/// Joins neighbouring changes of settings: a dragged slider asks for many.
+pub fn coalesce(requests: Vec<Request>) -> Vec<Request> {
+    let mut joined: Vec<Request> = Vec::new();
+    for request in requests {
+        match (joined.last_mut(), request) {
+            (Some(Request::Set(older)), Request::Set(newer)) => merge(older, newer),
+            (_, request) => joined.push(request),
+        }
+    }
+    joined
+}
+
+fn merge(older: &mut Settings, newer: Settings) {
+    older.brightness = newer.brightness.or(older.brightness);
+    older.contrast = newer.contrast.or(older.contrast);
+    older.saturation = newer.saturation.or(older.saturation);
+    older.hue = newer.hue.or(older.hue);
+    older.sharpness = newer.sharpness.or(older.sharpness);
+    older.power_line = newer.power_line.or(older.power_line);
+    older.white_balance = newer.white_balance.or(older.white_balance);
+    older.white_balance_auto = newer.white_balance_auto.or(older.white_balance_auto);
+    older.mirror = newer.mirror.or(older.mirror);
+    older.flip = newer.flip.or(older.flip);
+    older.tracking = newer.tracking.or(older.tracking);
+    older.privacy = newer.privacy.or(older.privacy);
+    older.gestures = newer.gestures.or(older.gestures);
+}
+
+pub enum Update {
+    /// The values in use.
+    Settings(Settings),
+    Connected,
+    Failed(String),
+}
+
+pub struct Link {
+    pub requests: Sender<Request>,
+    pub updates: Receiver<Update>,
+}
+
+/// `wake` is called whenever there is something new to show.
+pub fn start(wake: impl Fn() + Send + 'static) -> Link {
+    let (requests, waiting) = mpsc::channel();
+    let (sender, updates) = mpsc::channel();
+    thread::spawn(move || {
+        let mut camera = None;
+        let report = |update| {
+            let gone = sender.send(update).is_err();
+            wake();
+            !gone
+        };
+        let mut queue = vec![Request::Get];
+        loop {
+            for request in coalesce(std::mem::take(&mut queue)) {
+                if !report(serve(&mut camera, &request)) {
+                    return;
+                }
+            }
+            match waiting.recv_timeout(POLL) {
+                Ok(first) => {
+                    queue.push(first);
+                    queue.extend(waiting.try_iter());
+                }
+                Err(RecvTimeoutError::Timeout) => queue.push(Request::Get),
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        }
+    });
+    Link { requests, updates }
+}
+
+/// The camera is opened when needed, and dropped on errors so that it is found
+/// again after being unplugged.
+fn serve(camera: &mut Option<Camera>, request: &Request) -> Update {
+    if camera.is_none() {
+        match Camera::open() {
+            Ok(opened) => *camera = Some(opened),
+            Err(error) => return Update::Failed(error.to_string()),
+        }
+    }
+    let Some(open) = camera else {
+        return Update::Failed("camera not found".to_string());
+    };
+    match open.request(request) {
+        Ok(Response::Settings(settings)) => Update::Settings(settings),
+        Ok(Response::Error(error)) => Update::Failed(error),
+        Ok(Response::Done | Response::Info { .. }) => Update::Connected,
+        Err(error) => {
+            *camera = None;
+            Update::Failed(error.to_string())
+        }
+    }
+}

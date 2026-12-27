@@ -12,6 +12,20 @@ pub const SEND: u8 = 1;
 pub const RECEIVE: u8 = 2;
 pub const MAX_MESSAGE: usize = 1024;
 
+/// Lowest and highest value of each numeric setting, on the sensor's own scales.
+pub mod range {
+    pub const BRIGHTNESS: (i16, i16) = (-64, 64);
+    pub const CONTRAST: (i16, i16) = (0, 255);
+    pub const SATURATION: (i16, i16) = (0, 255);
+    pub const HUE: (i16, i16) = (-90, 90);
+    pub const SHARPNESS: (i16, i16) = (0, 8);
+    pub const POWER_LINE: (i16, i16) = (0, 2);
+    pub const WHITE_BALANCE: (i16, i16) = (2800, 6500);
+}
+
+/// The number of positions the camera can save.
+pub const PRESETS: u8 = 2;
+
 /// `None` means unchanged when writing. Values are those of the UVC controls.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
@@ -45,6 +59,11 @@ pub enum Request {
         tilt: i16,
     },
     Stop,
+    /// Faces the front, level.
+    Centre,
+    /// Goes to a saved position, counted from 0.
+    Recall(u8),
+    Save(u8),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

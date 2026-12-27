@@ -1,0 +1,10 @@
+[package]
+name = "eeasy-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+eeasy = { path = "../eeasy" }
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
+protocol = { path = "../protocol" }

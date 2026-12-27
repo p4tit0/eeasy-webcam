@@ -1,13 +1,21 @@
 use std::process::ExitCode;
 
 use eeasy::{describe, parse, Camera, Error, NAMES};
-use protocol::{Request, Response};
+use protocol::{Request, Response, PRESETS};
 
 fn usage() -> String {
     format!(
-        "usage: eeasy info | get | set NAME=VALUE... | restore | move PAN TILT | stop\nnames: {}",
+        "usage: eeasy info | get | set NAME=VALUE... | restore | move PAN TILT | stop | centre | goto N | save N\nnames: {}",
         NAMES.join(", ")
     )
+}
+
+/// Positions are numbered from 1, as on the remote.
+fn preset(position: &str) -> Result<u8, Error> {
+    match position.parse() {
+        Ok(number @ 1..=PRESETS) => Ok(number - 1),
+        _ => Err(format!("positions are numbered 1 to {PRESETS}").into()),
+    }
 }
 
 fn request(arguments: &[String]) -> Result<Request, Error> {
@@ -21,6 +29,9 @@ fn request(arguments: &[String]) -> Result<Request, Error> {
             tilt: tilt.parse()?,
         },
         ("stop", []) => Request::Stop,
+        ("centre", []) => Request::Centre,
+        ("goto", [position]) => Request::Recall(preset(position)?),
+        ("save", [position]) => Request::Save(preset(position)?),
         ("set", [_, ..]) => Request::Set(parse(rest)?),
         _ => return Err(usage().into()),
     })

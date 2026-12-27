@@ -2,7 +2,7 @@
 
 use std::io::{self, Read, Write};
 
-use protocol::{Request, Response, Settings};
+use protocol::{range as limits, Request, Response, Settings, PRESETS};
 use uvc::{Control, Controls, Mode, Negotiation, Range, Reply, Setup};
 
 mod blank;
@@ -22,22 +22,22 @@ pub use tracking::{hand, select, Mode as TrackingMode, Target, Tracker};
 
 use settings::field;
 
-const fn range(min: i16, max: i16, default: i16) -> Range {
+const fn range((min, max): (i16, i16), default: i16) -> Range {
     Range { min, max, default }
 }
 
 /// Values are the sensor's own scales. Backlight compensation is advertised by
 /// the kernel but blackens the image, so it only accepts "off".
 const CONTROLS: [(Control, Range); 9] = [
-    (Control::BacklightCompensation, range(0, 0, 0)),
-    (Control::Brightness, range(-64, 64, 0)),
-    (Control::Contrast, range(0, 255, 128)),
-    (Control::PowerLine, range(0, 2, 1)),
-    (Control::Hue, range(-90, 90, 0)),
-    (Control::Saturation, range(0, 255, 128)),
-    (Control::Sharpness, range(0, 8, 4)),
-    (Control::WhiteBalance, range(2800, 6500, 4600)),
-    (Control::WhiteBalanceAuto, range(0, 1, 1)),
+    (Control::BacklightCompensation, range((0, 0), 0)),
+    (Control::Brightness, range(limits::BRIGHTNESS, 0)),
+    (Control::Contrast, range(limits::CONTRAST, 128)),
+    (Control::PowerLine, range(limits::POWER_LINE, 1)),
+    (Control::Hue, range(limits::HUE, 0)),
+    (Control::Saturation, range(limits::SATURATION, 128)),
+    (Control::Sharpness, range(limits::SHARPNESS, 4)),
+    (Control::WhiteBalance, range(limits::WHITE_BALANCE, 4600)),
+    (Control::WhiteBalanceAuto, range((0, 1), 1)),
 ];
 
 const CLASS_REQUEST: u8 = 0x20;
@@ -184,6 +184,21 @@ impl Session {
             Ok(Request::Stop) => {
                 commands = vec![Command::Stop];
                 Response::Done
+            }
+            Ok(Request::Centre) => {
+                commands = vec![Command::Pointer(Action::Centre)];
+                Response::Done
+            }
+            Ok(Request::Recall(preset)) if preset < PRESETS => {
+                commands = vec![Command::Pointer(Action::Recall(preset.into()))];
+                Response::Done
+            }
+            Ok(Request::Save(preset)) if preset < PRESETS => {
+                commands = vec![Command::Pointer(Action::Save(preset.into()))];
+                Response::Done
+            }
+            Ok(Request::Recall(_) | Request::Save(_)) => {
+                Response::Error("no such position".to_string())
             }
             Err(error) => Response::Error(error.to_string()),
         };

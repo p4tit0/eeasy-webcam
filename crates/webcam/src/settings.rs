@@ -6,6 +6,8 @@ use std::path::Path;
 use protocol::Settings;
 use uvc::Control;
 
+use crate::Action;
+
 /// A change to apply to the running pipeline or to the motors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
@@ -13,6 +15,8 @@ pub enum Command {
     Mirror(bool, bool),
     Move(i16, i16),
     Stop,
+    /// A movement to a known place, handled like the remote's.
+    Pointer(Action),
     Tracking(i16),
     Privacy(bool),
     Gestures(bool),
@@ -28,6 +32,7 @@ impl fmt::Display for Command {
             // The motors are driven by the main process, never sent to the pipeline.
             Self::Move(pan, tilt) => write!(formatter, "move {pan} {tilt}"),
             Self::Stop => formatter.write_str("stop"),
+            Self::Pointer(action) => write!(formatter, "pointer {action:?}"),
             Self::Tracking(mode) => write!(formatter, "tracking {mode}"),
             Self::Privacy(on) => write!(formatter, "privacy {}", u8::from(on)),
             Self::Gestures(on) => write!(formatter, "gestures {}", u8::from(on)),

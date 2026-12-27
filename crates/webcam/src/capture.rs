@@ -53,7 +53,7 @@ pub fn serve(width: u32, height: u32, fps: u32) -> io::Result<()> {
                     None => Ok(()),
                 },
                 Change::Mirror(mirror, flip) => encoder.mirror(mirror, flip),
-                Change::Move(..) | Change::Stop | Change::Privacy(_) => Ok(()),
+                Change::Move(..) | Change::Stop | Change::Pointer(_) | Change::Privacy(_) => Ok(()),
                 Change::Tracking(value) => {
                     mode = TrackingMode::from(value);
                     Ok(())

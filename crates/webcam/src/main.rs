@@ -167,6 +167,7 @@ impl Pointing {
                 Some(Ok(position)) if mode != 0 => self.tracker = Tracker::new(position),
                 _ => self.run(0, 0),
             },
+            Command::Pointer(action) => self.remote(action),
             Command::Privacy(true) => self.run(0, 0),
             _ => {}
         }
@@ -327,7 +328,10 @@ fn run(control: &str, ready_file: &str, node_file: &str) -> io::Result<()> {
         }
         for change in changes {
             pointing.command(change);
-            if !matches!(change, Command::Move(..) | Command::Stop) {
+            if !matches!(
+                change,
+                Command::Move(..) | Command::Stop | Command::Pointer(_)
+            ) {
                 saver.changed();
                 if let Some(running) = &mut capture {
                     running.set(change);

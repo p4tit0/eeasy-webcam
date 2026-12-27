@@ -1,3 +1,6 @@
+pub mod capture;
+
+use libloading::os::unix::{Library as UnixLibrary, RTLD_GLOBAL, RTLD_LAZY};
 use libloading::Library;
 
 #[derive(Debug)]
@@ -25,10 +28,12 @@ impl std::error::Error for VendorError {}
 
 pub fn load(name: &str) -> Result<Library, VendorError> {
     // SAFETY: the vendor libraries run only their own initialisers, as in the stock app.
-    unsafe { Library::new(name) }.map_err(|error| VendorError::Load {
-        library: name.into(),
-        reason: error.to_string(),
-    })
+    unsafe { UnixLibrary::open(Some(name), RTLD_LAZY | RTLD_GLOBAL) }
+        .map(Library::from)
+        .map_err(|error| VendorError::Load {
+            library: name.into(),
+            reason: error.to_string(),
+        })
 }
 
 #[cfg(test)]

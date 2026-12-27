@@ -44,12 +44,25 @@ struct src_para {        /* 48 bytes, zero means "keep the default" */
 The webcam stream of the original app uses `ippu-0-0-1-0-201001` at 2560x1440.
 `/data/camera.conf` names a second device, `ippu-0-2-1-0-201001`, at 1888x1062.
 
-## To confirm on the camera
+## Frame structure
 
-- Layout of the frame passed to the callback (size, addresses, planes).
-- `height` before `width` in `src_para`.
-- Whether `update_sns_type` is needed before the source starts.
-- Return values of steps 1 and 2.
-- Cleanup: `buf_pool_deinit` is empty; `mdp_sys_deinit` exists.
+Confirmed on the camera; 32-bit words at these offsets:
 
-Frames must be returned, or the pipeline runs out of buffers.
+| Offset | Content |
+|---|---|
+| `0x00` | 2 |
+| `0x0c`, `0x10` | width, height |
+| `0x1c` | number of planes (2, NV12) |
+| `0x20`, `0x24` | physical address of luma and chroma |
+| `0x2c`, `0x30` | virtual address of luma and chroma |
+| `0x38`, `0x3c` | size of luma and chroma in bytes |
+
+## Behaviour
+
+- `update_sns_type` is not needed before the source starts.
+- The sensor tops out at 25 frames per second.
+- The source can be opened again in the same boot after a clean release.
+- `buf_pool_deinit` is empty; `mdp_sys_deinit` releases the pools.
+- Frames must be returned, or the pipeline runs out of buffers.
+- Stopping the original app after the USB function was removed oopses the kernel
+  and disconnects USB; capture keeps working.

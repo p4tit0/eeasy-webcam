@@ -146,7 +146,9 @@ The callback runs about 5 times a second with four (pointer, count) pairs:
 | 3 | hands | `0x28` |
 
 Each entry starts with an identifier word followed by the box `x1, y1, x2, y2`
-in the detector's 1888x1062 frame.
+in the detector's 1888x1062 frame. Word 9 of a hand is its gesture: 1 for the
+"OK" sign, 2 for a fist, 3 for thumbs up, 0 for an open hand, a "V" or a
+pointing finger. A fist often reads as 3.
 
 ## Motors (`/dev/ptz`)
 

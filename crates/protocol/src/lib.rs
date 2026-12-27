@@ -29,6 +29,8 @@ pub struct Settings {
     pub tracking: Option<i16>,
     /// The picture is replaced by plain grey.
     pub privacy: Option<bool>,
+    /// Hand gestures control the camera while video is being captured.
+    pub gestures: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,6 +92,7 @@ mod tests {
             flip: Some(false),
             tracking: Some(i16::MIN),
             privacy: Some(false),
+            gestures: Some(false),
         };
         assert!(encode(&Request::Set(full.clone())).unwrap().len() <= MAX_MESSAGE);
         assert!(encode(&Response::Settings(full)).unwrap().len() <= MAX_MESSAGE);

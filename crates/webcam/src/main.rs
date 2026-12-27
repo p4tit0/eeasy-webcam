@@ -12,7 +12,9 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use protocol::Settings;
-use webcam::{blank_jpeg, load, response, save, Action, Command, Session, Target, Tracker};
+use webcam::{
+    blank_jpeg, load, response, save, Action, Command, Gestures, Session, Target, Tracker,
+};
 
 use capture::Capture;
 use control::ControlInterface;
@@ -201,6 +203,9 @@ fn pressed(action: Action, session: &Session) -> Option<Settings> {
     let mut change = Settings::default();
     match action {
         Action::Tracking => change.tracking = now.tracking.map(|mode| (mode + 1) % 3),
+        Action::ToggleTracking => {
+            change.tracking = now.tracking.map(|mode| if mode == 0 { 2 } else { 0 });
+        }
         Action::Privacy => change.privacy = now.privacy.map(|on| !on),
         Action::Mirror => change.mirror = now.mirror.map(|on| !on),
         Action::Brightness(step) => change.brightness = now.brightness.map(|value| value + step),
@@ -289,6 +294,7 @@ fn run(control: &str, ready_file: &str, node_file: &str) -> io::Result<()> {
     let mut capture: Option<Capture> = None;
     let mut infrared = Infrared::open();
     let mut led = Led::default();
+    let mut gestures = Gestures::default();
     let mut retiring = Retiring::default();
     // The host asked for video and the capture process is not running yet.
     let mut starting = false;
@@ -305,12 +311,18 @@ fn run(control: &str, ready_file: &str, node_file: &str) -> io::Result<()> {
                 .inspect_err(|error| println!("control: {error}"))
                 .unwrap_or_default();
         }
+        let mut actions = Vec::new();
         if ready.others[1] {
-            for action in infrared.actions() {
-                pointing.remote(action);
-                if let Some(change) = pressed(action, &session) {
-                    changes.extend(session.apply(&change));
-                }
+            actions = infrared.actions();
+        }
+        if let Some(running) = &mut capture {
+            let codes = running.take_gestures();
+            actions.extend(codes.into_iter().filter_map(|code| gestures.seen(code)));
+        }
+        for action in actions {
+            pointing.remote(action);
+            if let Some(change) = pressed(action, &session) {
+                changes.extend(session.apply(&change));
             }
         }
         for change in changes {

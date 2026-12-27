@@ -7,16 +7,18 @@ use uvc::{Control, Controls, Mode, Negotiation, Range, Reply, Setup};
 
 mod blank;
 pub mod functionfs;
+mod gestures;
 mod image;
 mod remote;
 mod settings;
 mod tracking;
 
 pub use blank::blank_jpeg;
+pub use gestures::Gestures;
 pub use image::Image;
 pub use remote::{key_event, Action, Remote};
 pub use settings::{load, save, Command};
-pub use tracking::{select, Mode as TrackingMode, Target, Tracker};
+pub use tracking::{hand, select, Mode as TrackingMode, Target, Tracker};
 
 use settings::field;
 
@@ -80,6 +82,7 @@ impl Session {
         all.flip.get_or_insert(false);
         all.tracking.get_or_insert(0);
         all.privacy.get_or_insert(false);
+        all.gestures.get_or_insert(false);
         all
     }
 
@@ -101,6 +104,7 @@ impl Session {
         }
         commands.extend(settings.tracking.map(Command::Tracking));
         commands.extend(settings.privacy.map(Command::Privacy));
+        commands.extend(settings.gestures.map(Command::Gestures));
         commands
     }
 
@@ -134,6 +138,10 @@ impl Session {
             self.settings.privacy = Some(on);
             commands.push(Command::Privacy(on));
         }
+        if let Some(on) = new.gestures {
+            self.settings.gestures = Some(on);
+            commands.push(Command::Gestures(on));
+        }
         commands
     }
 
@@ -148,6 +156,7 @@ impl Session {
                 Command::Mirror(false, false),
                 Command::Tracking(0),
                 Command::Privacy(false),
+                Command::Gestures(false),
             ])
             .collect()
     }

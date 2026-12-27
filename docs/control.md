@@ -24,6 +24,7 @@ target/release/eeasy info
 | `mirror`, `flip` | on or off |
 | `tracking` | off, person or face |
 | `privacy` | on or off |
+| `gestures` | on or off, off by default |
 
 Values out of range are limited to the range. Changes apply while streaming and
 are saved on the camera after 3 s, so unplugging it sooner loses them.
@@ -77,6 +78,16 @@ The same privacy mode is `eeasy set privacy=on`.
 
 The light cannot be turned off: it is blue while the computer receives the
 picture and red otherwise, including in privacy mode.
+
+## Gestures
+
+After `eeasy set gestures=on`, while video is being captured, hold one of these
+in view for about 2 s, and hide the hand before the next one:
+
+| Gesture | Action |
+| --- | --- |
+| "OK" sign | face tracking on or off |
+| Thumbs up | privacy on or off |
 
 ## Permissions
 

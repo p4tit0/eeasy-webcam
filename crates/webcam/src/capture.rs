@@ -12,7 +12,9 @@ use uvc::Mode;
 use vendor::detector::{Detections, Detector};
 use vendor::encoder::{is_jpeg, Encoder};
 use vendor::image::Isp;
-use webcam::{read_frame, select, write_frame, Command as Change, Image, Target, TrackingMode};
+use webcam::{
+    hand, read_frame, select, write_frame, Command as Change, Image, Target, TrackingMode,
+};
 
 pub const COMMAND: &str = "capture";
 
@@ -38,6 +40,7 @@ pub fn serve(width: u32, height: u32, fps: u32) -> io::Result<()> {
     let mut image = Image::default();
     let changes = receive_changes();
     let mut mode = TrackingMode::Off;
+    let mut gestures = false;
     // Declared after the encoder so that it is stopped before the pipeline.
     let mut detector: Option<(Detector, Receiver<Detections>)> = None;
     loop {
@@ -53,10 +56,10 @@ pub fn serve(width: u32, height: u32, fps: u32) -> io::Result<()> {
                 Change::Move(..) | Change::Stop | Change::Privacy(_) => Ok(()),
                 Change::Tracking(value) => {
                     mode = TrackingMode::from(value);
-                    // Started on first use: it cannot be restarted in this process.
-                    if mode != TrackingMode::Off && detector.is_none() {
-                        detector = Some(Detector::start().map_err(io::Error::other)?);
-                    }
+                    Ok(())
+                }
+                Change::Gestures(on) => {
+                    gestures = on;
                     Ok(())
                 }
             };
@@ -64,10 +67,18 @@ pub fn serve(width: u32, height: u32, fps: u32) -> io::Result<()> {
                 eprintln!("{change}: {error}");
             }
         }
-        if mode != TrackingMode::Off {
+        if mode != TrackingMode::Off || gestures {
+            // Started on first use: it cannot be restarted in this process.
+            if detector.is_none() {
+                detector = Some(Detector::start().map_err(io::Error::other)?);
+            }
             if let Some((_, results)) = &detector {
-                if let Some(found) = results.try_iter().last() {
+                for found in results.try_iter() {
                     write_frame(&mut output, &message(select(mode, &found)))?;
+                    if gestures {
+                        let code = format!("{GESTURE} {}", hand(&found));
+                        write_frame(&mut output, code.as_bytes())?;
+                    }
                 }
             }
         }
@@ -94,6 +105,7 @@ fn receive_changes() -> Receiver<Change> {
 }
 
 const TARGET: &str = "target";
+const GESTURE: &str = "gesture";
 
 fn message(target: Option<Target>) -> Vec<u8> {
     match target {
@@ -115,10 +127,16 @@ fn parse_message(message: &[u8]) -> Option<Option<Target>> {
     })
 }
 
+fn parse_gesture(message: &[u8]) -> Option<u32> {
+    let message = std::str::from_utf8(message).ok()?;
+    message.strip_prefix(GESTURE)?.trim().parse().ok()
+}
+
 pub struct Capture {
     child: Child,
     frames: Option<BufReader<ChildStdout>>,
     target: Option<Option<Target>>,
+    gestures: Vec<u32>,
     mode: Mode,
     detecting: bool,
 }
@@ -138,6 +156,7 @@ impl Capture {
             child,
             frames,
             target: None,
+            gestures: Vec::new(),
             mode,
             detecting: false,
         })
@@ -155,7 +174,8 @@ impl Capture {
     }
 
     pub fn set(&mut self, change: Change) {
-        if matches!(change, Change::Tracking(mode) if mode != 0) {
+        if matches!(change, Change::Tracking(mode) if mode != 0) || change == Change::Gestures(true)
+        {
             self.detecting = true;
         }
         if let Some(input) = &mut self.child.stdin {
@@ -170,12 +190,20 @@ impl Capture {
         self.target.take()
     }
 
+    /// The hand codes read since the last call.
+    pub fn take_gestures(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.gestures)
+    }
+
     pub fn next(&mut self) -> io::Result<Vec<u8>> {
         loop {
             let data = self.receive()?;
-            match parse_message(&data) {
-                Some(target) => self.target = Some(target),
-                None => return Ok(data),
+            if let Some(target) = parse_message(&data) {
+                self.target = Some(target);
+            } else if let Some(code) = parse_gesture(&data) {
+                self.gestures.push(code);
+            } else {
+                return Ok(data);
             }
         }
     }

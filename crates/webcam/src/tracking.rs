@@ -23,6 +23,9 @@ const MANUAL_PAUSE: Duration = Duration::from_secs(3);
 const PEOPLE: usize = 0;
 const FACES: usize = 1;
 const HEADS: usize = 2;
+const HANDS: usize = 3;
+// The word of a hand's entry that says which gesture it makes.
+const GESTURE: usize = 9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -69,6 +72,15 @@ fn largest(entries: &[Vec<u32>]) -> Option<Target> {
             _ => None,
         })
         .max_by_key(Target::area)
+}
+
+/// The gesture of the largest hand, 0 without one.
+pub fn hand(found: &Detections) -> u32 {
+    found.lists[HANDS]
+        .iter()
+        .max_by_key(|entry| largest(std::slice::from_ref(*entry)).map(|hand| hand.area()))
+        .and_then(|entry| entry.get(GESTURE).copied())
+        .unwrap_or(0)
 }
 
 pub fn select(mode: Mode, found: &Detections) -> Option<Target> {

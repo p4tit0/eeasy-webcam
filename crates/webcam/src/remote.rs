@@ -20,6 +20,8 @@ pub enum Action {
     Release,
     Centre,
     Tracking,
+    /// Only asked for by a gesture.
+    ToggleTracking,
     Privacy,
     Mirror,
     Brightness(i16),

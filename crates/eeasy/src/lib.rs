@@ -13,7 +13,7 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 
 const TRACKING: [&str; 3] = ["off", "person", "face"];
 
-pub const NAMES: [&str; 12] = [
+pub const NAMES: [&str; 13] = [
     "brightness",
     "contrast",
     "saturation",
@@ -26,6 +26,7 @@ pub const NAMES: [&str; 12] = [
     "flip",
     "tracking",
     "privacy",
+    "gestures",
 ];
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -107,6 +108,7 @@ fn switch<'a>(settings: &'a mut Settings, name: &str) -> Option<&'a mut Option<b
         "mirror" => Some(&mut settings.mirror),
         "flip" => Some(&mut settings.flip),
         "privacy" => Some(&mut settings.privacy),
+        "gestures" => Some(&mut settings.gestures),
         _ => None,
     }
 }

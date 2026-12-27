@@ -1,5 +1,9 @@
 //! Talks to the camera from a thread of its own, so that the window never waits.
 
+pub mod config;
+pub mod movement;
+pub mod update;
+
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::Duration;

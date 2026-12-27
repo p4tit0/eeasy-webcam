@@ -1,11 +1,34 @@
 # PC application
 
 `eeasy-app` is a window over the same controls as the [`eeasy`](control.md)
-tool: image settings, privacy, tracking, gestures, pan and tilt, and the saved
-positions. It reads the camera every second, so changes made with the remote or
-by gestures show up. It has no video preview: use any camera application.
+tool. It reads the camera every second, so changes made with the remote or by
+gestures show up. It has no video preview: use any camera application. The
+colours follow the light or dark preference of the system.
+
+The camera is moved with the on-screen stick, the arrow buttons or the keyboard:
+
+| Key | Action |
+| --- | --- |
+| Arrows | tap: one step; hold: move |
+| Home | face the front |
+| 1, 2 | go to a saved position |
+| + and - | zoom |
 
 The interface is in Portuguese.
+
+## Updates
+
+When it starts, the application looks for a newer release on GitHub, installs it
+if the signature matches [release.pub](../crates/app/release.pub), and offers to
+restart. The Settings page turns this off, and can look on request. It only
+updates the application, not the program on the camera.
+
+A release has the tag `vX.Y.Z` and, for each system, the program and its
+signature made with the tag as trusted comment:
+
+```sh
+rsign sign -s release.key -t v0.2.0 -x eeasy-app-linux-x86_64.minisig eeasy-app-linux-x86_64
+```
 
 ## Linux
 

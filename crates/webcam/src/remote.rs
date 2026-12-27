@@ -12,6 +12,7 @@ const REPEATED: i32 = 2;
 const PAN_STEPS: i16 = 3000;
 const TILT_STEPS: i16 = 900;
 const BRIGHTNESS_STEP: i16 = 8;
+const ZOOM_STEP: i16 = 25;
 const HOLD_TO_SAVE: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +26,7 @@ pub enum Action {
     Privacy,
     Mirror,
     Brightness(i16),
+    Zoom(i16),
     Recall(usize),
     Save(usize),
 }
@@ -73,11 +75,13 @@ impl Remote {
             15 => Action::Mirror,
             114 => Action::Brightness(-BRIGHTNESS_STEP),
             115 => Action::Brightness(BRIGHTNESS_STEP),
+            419 => Action::Zoom(-ZOOM_STEP),
+            418 => Action::Zoom(ZOOM_STEP),
             _ => return None,
         };
         match value {
             PRESSED => Some(action),
-            REPEATED if matches!(action, Action::Brightness(_)) => Some(action),
+            REPEATED if matches!(action, Action::Brightness(_) | Action::Zoom(_)) => Some(action),
             RELEASED if matches!(action, Action::Move(..)) => Some(Action::Release),
             _ => None,
         }

@@ -64,3 +64,13 @@ fn a_short_press_recalls_a_preset_and_a_long_one_saves_it() {
     // A release without its press is ignored.
     assert_eq!(remote.key(3, 0, later), None);
 }
+
+#[test]
+fn the_magnifier_keys_zoom_while_held() {
+    let now = Instant::now();
+    let mut remote = Remote::default();
+    assert_eq!(remote.key(418, 1, now), Some(Action::Zoom(25)));
+    assert_eq!(remote.key(418, 2, now), Some(Action::Zoom(25)));
+    assert_eq!(remote.key(419, 1, now), Some(Action::Zoom(-25)));
+    assert_eq!(remote.key(419, 0, now), None);
+}

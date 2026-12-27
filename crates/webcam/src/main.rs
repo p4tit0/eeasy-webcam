@@ -210,6 +210,7 @@ fn pressed(action: Action, session: &Session) -> Option<Settings> {
         Action::Privacy => change.privacy = now.privacy.map(|on| !on),
         Action::Mirror => change.mirror = now.mirror.map(|on| !on),
         Action::Brightness(step) => change.brightness = now.brightness.map(|value| value + step),
+        Action::Zoom(step) => change.zoom = now.zoom.map(|value| value + step),
         _ => return None,
     }
     Some(change)

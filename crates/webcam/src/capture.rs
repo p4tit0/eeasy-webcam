@@ -12,8 +12,10 @@ use uvc::Mode;
 use vendor::detector::{Detections, Detector};
 use vendor::encoder::{is_jpeg, Encoder};
 use vendor::image::Isp;
+use vendor::zoom::Cropper;
 use webcam::{
-    hand, read_frame, select, write_frame, Command as Change, Image, Target, TrackingMode,
+    hand, read_frame, select, write_frame, zoom_rect, Command as Change, Image, Target,
+    TrackingMode,
 };
 
 pub const COMMAND: &str = "capture";
@@ -37,6 +39,7 @@ pub fn serve(width: u32, height: u32, fps: u32) -> io::Result<()> {
     };
     let mut encoder = Encoder::start(width, height, fps, BIT_RATE).map_err(io::Error::other)?;
     let isp = Isp::open().map_err(io::Error::other)?;
+    let cropper = Cropper::open().map_err(io::Error::other)?;
     let mut image = Image::default();
     let changes = receive_changes();
     let mut mode = TrackingMode::Off;
@@ -53,6 +56,7 @@ pub fn serve(width: u32, height: u32, fps: u32) -> io::Result<()> {
                     None => Ok(()),
                 },
                 Change::Mirror(mirror, flip) => encoder.mirror(mirror, flip),
+                Change::Zoom(percent) => cropper.zoom((percent > 100).then(|| zoom_rect(percent))),
                 Change::Move(..) | Change::Stop | Change::Pointer(_) | Change::Privacy(_) => Ok(()),
                 Change::Tracking(value) => {
                     mode = TrackingMode::from(value);

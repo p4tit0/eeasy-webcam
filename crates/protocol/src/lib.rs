@@ -21,6 +21,8 @@ pub mod range {
     pub const SHARPNESS: (i16, i16) = (0, 8);
     pub const POWER_LINE: (i16, i16) = (0, 2);
     pub const WHITE_BALANCE: (i16, i16) = (2800, 6500);
+    /// Percent of the full view.
+    pub const ZOOM: (i16, i16) = (100, 400);
 }
 
 /// The number of positions the camera can save.
@@ -45,6 +47,7 @@ pub struct Settings {
     pub privacy: Option<bool>,
     /// Hand gestures control the camera while video is being captured.
     pub gestures: Option<bool>,
+    pub zoom: Option<i16>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,6 +115,7 @@ mod tests {
             tracking: Some(i16::MIN),
             privacy: Some(false),
             gestures: Some(false),
+            zoom: Some(i16::MIN),
         };
         assert!(encode(&Request::Set(full.clone())).unwrap().len() <= MAX_MESSAGE);
         assert!(encode(&Response::Settings(full)).unwrap().len() <= MAX_MESSAGE);

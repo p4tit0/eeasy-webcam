@@ -36,6 +36,7 @@ fn merge(older: &mut Settings, newer: Settings) {
     older.tracking = newer.tracking.or(older.tracking);
     older.privacy = newer.privacy.or(older.privacy);
     older.gestures = newer.gestures.or(older.gestures);
+    older.zoom = newer.zoom.or(older.zoom);
 }
 
 pub enum Update {

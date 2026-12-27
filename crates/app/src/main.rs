@@ -96,6 +96,7 @@ impl App {
     fn image(&mut self, ui: &mut egui::Ui) {
         ui.heading("Imagem");
         egui::Grid::new("image").num_columns(2).show(ui, |ui| {
+            self.slider(ui, "Zoom (%)", range::ZOOM, |s| &mut s.zoom);
             self.slider(ui, "Brilho", range::BRIGHTNESS, |s| &mut s.brightness);
             self.slider(ui, "Contraste", range::CONTRAST, |s| &mut s.contrast);
             self.slider(ui, "Saturação", range::SATURATION, |s| &mut s.saturation);

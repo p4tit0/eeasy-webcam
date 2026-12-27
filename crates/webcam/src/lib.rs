@@ -83,6 +83,7 @@ impl Session {
         all.tracking.get_or_insert(0);
         all.privacy.get_or_insert(false);
         all.gestures.get_or_insert(false);
+        all.zoom.get_or_insert(limits::ZOOM.0);
         all
     }
 
@@ -105,6 +106,7 @@ impl Session {
         commands.extend(settings.tracking.map(Command::Tracking));
         commands.extend(settings.privacy.map(Command::Privacy));
         commands.extend(settings.gestures.map(Command::Gestures));
+        commands.extend(settings.zoom.map(Command::Zoom));
         commands
     }
 
@@ -142,6 +144,11 @@ impl Session {
             self.settings.gestures = Some(on);
             commands.push(Command::Gestures(on));
         }
+        if let Some(percent) = new.zoom {
+            let percent = percent.clamp(limits::ZOOM.0, limits::ZOOM.1);
+            self.settings.zoom = Some(percent);
+            commands.push(Command::Zoom(percent));
+        }
         commands
     }
 
@@ -157,6 +164,7 @@ impl Session {
                 Command::Tracking(0),
                 Command::Privacy(false),
                 Command::Gestures(false),
+                Command::Zoom(limits::ZOOM.0),
             ])
             .collect()
     }
@@ -271,6 +279,22 @@ pub fn bounded(pan: i16, tilt: i16, position: (i32, i32)) -> (i16, i16) {
         within(tilt, position.1, TILT_RANGE),
     )
 }
+
+/// The centred part of the sensor, as left, top, width and height, that shows the
+/// view magnified to `percent`.
+pub fn zoom_rect(percent: i16) -> [u32; 4] {
+    let percent = percent.clamp(limits::ZOOM.0, limits::ZOOM.1) as u32;
+    let width = (SENSOR.0 * 100 / percent) & !15;
+    let height = (width * SENSOR.1 / SENSOR.0) & !1;
+    [
+        ((SENSOR.0 - width) / 2) & !1,
+        ((SENSOR.1 - height) / 2) & !1,
+        width,
+        height,
+    ]
+}
+
+const SENSOR: (u32, u32) = (2560, 1440);
 
 /// The driver's movement: pan direction and steps, then tilt direction and steps.
 /// The limits are the longest movements of the vendor application.

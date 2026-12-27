@@ -28,6 +28,17 @@ The UVC function can be built with `create_uvc` from
 `/etc/init.d/S65uvc-gadget`: source it with no arguments, then point
 `GADGET_GROUP_DIR` at `g2`. Set the device class to `EF/02/01`.
 
+## After the takeover
+
+`camera/gadget.sh webcam PROGRAM` turns `g2` into an MJPEG webcam and runs
+`PROGRAM` with `UVC_DEVICE` set to the new node. `camera/gadget.sh disk` stops
+it and turns `g2` into a RAM disk to upload the next build, with no reboot.
+
+Never reload the controller driver while a gadget still has a `UDC` value: the
+driver binds it again on load, fails and leaves no controller.
+
+The gadget only connects to the PC once a program opens the video node.
+
 ## Rules
 
 - Kill the application while the video function is still bound. Killing it

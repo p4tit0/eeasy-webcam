@@ -12,6 +12,7 @@ const RUN: u32 = 0x4004_5003;
 const STOP: u32 = 0x5005;
 const SET_POSITION: u32 = 0x4004_5007;
 const SET_SPEED: u32 = 0x4004_5008;
+const GET_POSITION: u32 = 0x8004_5006;
 
 // The driver only counts steps, so these follow the vendor application: limits
 // far away and the start in the middle.
@@ -36,11 +37,25 @@ impl Motor {
     }
 
     pub fn run(&self, pan: i16, tilt: i16) -> io::Result<()> {
+        if (pan, tilt) == (0, 0) {
+            return self.stop();
+        }
         let movement = movement(pan, tilt);
         self.ioctl(RUN, movement.as_ptr() as libc::c_ulong)
     }
 
-    pub fn stop(&self) -> io::Result<()> {
+    /// Steps from where the program started, positive to the right and up.
+    pub fn position(&self) -> io::Result<(i32, i32)> {
+        let mut position = [0u32; 2];
+        self.ioctl(GET_POSITION, position.as_mut_ptr() as libc::c_ulong)?;
+        // The pan counter decreases to the right.
+        Ok((
+            MIDDLE[0].wrapping_sub(position[0]) as i32,
+            position[1].wrapping_sub(MIDDLE[1]) as i32,
+        ))
+    }
+
+    fn stop(&self) -> io::Result<()> {
         self.ioctl(STOP, 0)
     }
 

@@ -22,6 +22,7 @@ target/release/eeasy info
 | `white-balance` | 2800 to 6500, used when automatic is off |
 | `white-balance-auto` | on or off |
 | `mirror`, `flip` | on or off |
+| `tracking` | off, person or face |
 
 Values out of range are limited to the range. Changes apply while streaming and
 are saved on the camera after 3 s, so unplugging it sooner loses them.
@@ -41,6 +42,21 @@ Values are motor steps relative to the current position, positive to the right
 and up, at most 9000 for pan and 900 for tilt per command. The motors have no
 end sensors: a movement past the mechanical limit keeps clicking until it ends
 or `stop` is sent.
+
+## Tracking
+
+```sh
+target/release/eeasy set tracking=face
+target/release/eeasy set tracking=off
+```
+
+The camera detects people or faces by itself and turns to keep the largest one
+centred. It only does so while video is being captured. It stays within about
+2000 pan and 400 tilt steps of where it pointed when tracking was turned on, and
+a `move` or `stop` pauses it for 3 s.
+
+Stopping the detectors takes about 10 s. If the resolution or frame rate changes
+after tracking was used, the video is plain grey for that long.
 
 ## Permissions
 

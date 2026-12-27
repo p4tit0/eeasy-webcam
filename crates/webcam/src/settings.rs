@@ -13,6 +13,7 @@ pub enum Command {
     Mirror(bool, bool),
     Move(i16, i16),
     Stop,
+    Tracking(i16),
 }
 
 impl fmt::Display for Command {
@@ -25,6 +26,7 @@ impl fmt::Display for Command {
             // The motors are driven by the main process, never sent to the pipeline.
             Self::Move(pan, tilt) => write!(formatter, "move {pan} {tilt}"),
             Self::Stop => formatter.write_str("stop"),
+            Self::Tracking(mode) => write!(formatter, "tracking {mode}"),
         }
     }
 }
@@ -37,6 +39,9 @@ impl Command {
             let mirror = words.next()? == "1";
             let flip = words.next()? == "1";
             return Some(Self::Mirror(mirror, flip));
+        }
+        if first == "tracking" {
+            return Some(Self::Tracking(words.next()?.parse().ok()?));
         }
         let selector: u8 = first.parse().ok()?;
         let control = crate::CONTROLS

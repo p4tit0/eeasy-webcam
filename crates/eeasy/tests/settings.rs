@@ -17,6 +17,14 @@ fn names_and_values_are_parsed() {
 }
 
 #[test]
+fn tracking_is_chosen_by_name() {
+    let settings = parse(&words("tracking=face")).unwrap();
+    assert_eq!(settings.tracking, Some(2));
+    assert_eq!(describe(&settings), "tracking=face\n");
+    assert!(parse(&words("tracking=on")).is_err());
+}
+
+#[test]
 fn mistakes_are_reported() {
     for line in ["gamma=1", "brightness", "brightness=x", "mirror=1"] {
         assert!(parse(&words(line)).is_err(), "{line}");

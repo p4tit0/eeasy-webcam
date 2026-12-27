@@ -5,12 +5,16 @@ use std::io::{self, Read, Write};
 use protocol::{Request, Response, Settings};
 use uvc::{Control, Controls, Mode, Negotiation, Range, Reply, Setup};
 
+mod blank;
 pub mod functionfs;
 mod image;
 mod settings;
+mod tracking;
 
+pub use blank::blank_jpeg;
 pub use image::Image;
 pub use settings::{load, save, Command};
+pub use tracking::{select, Mode as TrackingMode, Target, Tracker};
 
 use settings::field;
 
@@ -72,6 +76,7 @@ impl Session {
         }
         all.mirror.get_or_insert(false);
         all.flip.get_or_insert(false);
+        all.tracking.get_or_insert(0);
         all
     }
 
@@ -91,6 +96,7 @@ impl Session {
                 settings.flip.unwrap_or(false),
             ));
         }
+        commands.extend(settings.tracking.map(Command::Tracking));
         commands
     }
 
@@ -115,6 +121,11 @@ impl Session {
                 self.settings.flip.unwrap_or(false),
             ));
         }
+        if let Some(mode) = new.tracking {
+            let mode = mode.clamp(0, 2);
+            self.settings.tracking = Some(mode);
+            commands.push(Command::Tracking(mode));
+        }
         commands
     }
 
@@ -125,7 +136,7 @@ impl Session {
             .iter()
             .filter(|&&(control, _)| control != Control::BacklightCompensation)
             .map(|&(control, range)| Command::Control(control, range.default))
-            .chain([Command::Mirror(false, false)])
+            .chain([Command::Mirror(false, false), Command::Tracking(0)])
             .collect()
     }
 

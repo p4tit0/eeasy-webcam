@@ -122,3 +122,45 @@ while a pipeline is running. Always read, change and write back.
 | Awb | 4 | gains R, Gr, Gb, B, f32 | used in manual mode |
 | Ae | 8 | power line, i32 | 0 off, 1 50 Hz, 2 60 Hz |
 | Ae | 0x28 | backlight, i32 | 1 leaves the image black |
+
+## Detectors (`libcampan_svc.so`)
+
+```c
+void *campan_svc_init(void);                 /* context, null on failure */
+void campan_set_det_cb(void (*cb)(const struct detections *));
+void campan_svc_deinit(void *context);
+```
+
+`init` reads `/data/camera.conf` and `/data/campan_det.conf` and opens its own
+video stream (`ippu-0-2-1-0`, 1888x1062), so the main pipeline must already be
+running. It takes 1 to 3 s. `deinit` takes about 10 s; exiting without it
+crashes and leaves the pipeline unusable until a reboot.
+
+The callback runs about 5 times a second with four (pointer, count) pairs:
+
+| List | Content | Entry size |
+| --- | --- | --- |
+| 0 | people | `0x4d8` |
+| 1 | faces | `0x278` |
+| 2 | heads | `0x2c` |
+| 3 | hands | `0x28` |
+
+Each entry starts with an identifier word followed by the box `x1, y1, x2, y2`
+in the detector's 1888x1062 frame.
+
+## Motors (`/dev/ptz`)
+
+A driver built into the kernel. It only counts steps: there are no end sensors.
+
+| ioctl | Argument |
+| --- | --- |
+| `0x40045000`, `0x40045001` | pan and tilt limit, by value |
+| `0x40045003` | run: pointer to `u32 {pan_dir, pan_steps, tilt_dir, tilt_steps}` |
+| `0x80045004` | whether it is running |
+| `0x5005` | stop |
+| `0x80045006` | pointer to `u32 {pan, tilt}`, current counters |
+| `0x40045007` | pointer to `u32 {pan, tilt}`, sets the counters |
+| `0x40045008` | speed, by value |
+
+Pan direction 0 turns right and decreases the counter; tilt direction 3 moves up
+and increases it, 2 moves down.

@@ -6,10 +6,11 @@ mod motor;
 use std::io;
 use std::path::Path;
 use std::process::ExitCode;
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use protocol::Settings;
-use webcam::{load, response, save, Command, Session};
+use webcam::{blank_jpeg, load, response, save, Command, Session, Target, Tracker};
 
 use capture::Capture;
 use control::ControlInterface;
@@ -19,6 +20,7 @@ use motor::Motor;
 const SETTINGS: &str = "/data/custom/settings.json";
 // A slider sends many values; only the last one is worth writing to flash.
 const SETTLE: Duration = Duration::from_secs(3);
+const FILLER_INTERVAL: Duration = Duration::from_millis(40);
 
 #[derive(Default)]
 struct Saver {
@@ -48,7 +50,76 @@ impl Saver {
     }
 }
 
-fn start(gadget: &mut Gadget, session: &Session) -> io::Result<Capture> {
+/// The motors and what they are following. Without motors the camera still
+/// works, so their failures are only logged.
+struct Pointing {
+    motor: Option<Motor>,
+    tracker: Tracker,
+}
+
+impl Pointing {
+    fn open() -> Self {
+        let motor = Motor::open()
+            .inspect_err(|error| println!("motors: {error}"))
+            .ok();
+        Self {
+            motor,
+            tracker: Tracker::new((0, 0)),
+        }
+    }
+
+    fn run(&self, pan: i16, tilt: i16) {
+        if let Some(Err(error)) = self.motor.as_ref().map(|motor| motor.run(pan, tilt)) {
+            println!("move: {error}");
+        }
+    }
+
+    fn command(&mut self, command: Command) {
+        match command {
+            Command::Move(pan, tilt) => {
+                self.tracker.moved(pan, tilt, Instant::now());
+                self.run(pan, tilt);
+            }
+            Command::Stop => {
+                self.tracker.moved(0, 0, Instant::now());
+                self.run(0, 0);
+            }
+            // Turning it on makes where the camera points now the middle of its window.
+            Command::Tracking(mode) => match self.motor.as_ref().map(Motor::position) {
+                Some(Ok(position)) if mode != 0 => self.tracker = Tracker::new(position),
+                _ => self.run(0, 0),
+            },
+            _ => {}
+        }
+    }
+
+    fn follow(&mut self, target: Option<Target>) {
+        let Some(Ok(position)) = self.motor.as_ref().map(Motor::position) else {
+            return;
+        };
+        if let Some((pan, tilt)) = self.tracker.update(target, position, Instant::now()) {
+            self.run(pan, tilt);
+        }
+    }
+}
+
+/// Stopping a capture process can take 10 s with the detectors running, too long
+/// to leave USB requests unanswered.
+#[derive(Default)]
+struct Retiring(Option<JoinHandle<()>>);
+
+impl Retiring {
+    fn retire(&mut self, capture: Capture) {
+        self.0 = Some(std::thread::spawn(move || drop(capture)));
+    }
+
+    fn done(&self) -> bool {
+        self.0.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+}
+
+/// The capture process that is waiting, if any, or a new one, with the settings.
+fn open(session: &Session, waiting: Option<Capture>) -> io::Result<Capture> {
     let mode = session.mode();
     println!(
         "start {}x{} at {}",
@@ -56,22 +127,34 @@ fn start(gadget: &mut Gadget, session: &Session) -> io::Result<Capture> {
         mode.height,
         10_000_000 / mode.interval
     );
-    let mut capture = Capture::start(mode)?;
+    let mut capture = match waiting {
+        Some(capture) => capture,
+        None => Capture::start(mode)?,
+    };
     for change in session.commands() {
         capture.set(change);
     }
+    Ok(capture)
+}
+
+fn stream(
+    gadget: &mut Gadget,
+    session: &Session,
+    frame: impl FnMut() -> io::Result<Vec<u8>>,
+) -> io::Result<()> {
+    let mode = session.mode();
     gadget.start(
         u32::from(mode.width),
         u32::from(mode.height),
         mode.frame_bytes(),
-        || capture.next(),
-    )?;
-    Ok(capture)
+        frame,
+    )
 }
 
 fn stop(gadget: &mut Gadget, capture: &mut Option<Capture>) {
     gadget.stop();
-    if capture.take().is_some() {
+    if capture.as_ref().is_some_and(|capture| !capture.detecting()) {
+        *capture = None;
         println!("stopped");
     }
 }
@@ -95,29 +178,27 @@ fn run(control: &str, ready_file: &str, node_file: &str) -> io::Result<()> {
     let mut session = Session::new();
     session.apply(&load(Path::new(SETTINGS)));
     let mut saver = Saver::default();
-    // Without motors the camera still works, so a failure is only logged.
-    let motor = Motor::open()
-        .inspect_err(|error| println!("motors: {error}"))
-        .ok();
+    let mut pointing = Pointing::open();
     let mut capture: Option<Capture> = None;
+    let mut retiring = Retiring::default();
+    // The host asked for video and the capture process is not running yet.
+    let mut starting = false;
     loop {
-        let ready = gadget.wait(control.descriptor(), saver.timeout())?;
+        let timeout = if starting { 100 } else { saver.timeout() };
+        let ready = gadget.wait(control.descriptor(), timeout)?;
         saver.run(session.settings());
         if ready.other {
-            for change in control.serve(&mut session)? {
-                let moved = match change {
-                    Command::Move(pan, tilt) => motor.as_ref().map(|motor| motor.run(pan, tilt)),
-                    Command::Stop => motor.as_ref().map(Motor::stop),
-                    _ => {
-                        saver.changed();
-                        if let Some(running) = &mut capture {
-                            running.set(change);
-                        }
-                        None
+            let changes = control
+                .serve(&mut session)
+                .inspect_err(|error| println!("control: {error}"))
+                .unwrap_or_default();
+            for change in changes {
+                pointing.command(change);
+                if !matches!(change, Command::Move(..) | Command::Stop) {
+                    saver.changed();
+                    if let Some(running) = &mut capture {
+                        running.set(change);
                     }
-                };
-                if let Some(Err(error)) = moved {
-                    println!("{change}: {error}");
                 }
             }
         }
@@ -139,28 +220,68 @@ fn run(control: &str, ready_file: &str, node_file: &str) -> io::Result<()> {
                     }
                 }
                 Some(Event::StreamOn) => {
-                    stop(&mut gadget, &mut capture);
-                    // Exiting would drop the camera from USB, so a failed start is only logged.
-                    match start(&mut gadget, &session) {
-                        Ok(started) => capture = Some(started),
-                        Err(error) => {
-                            println!("start: {error}");
-                            gadget.stop();
-                        }
+                    gadget.stop();
+                    // A process in another mode has to be gone before the pipeline is free.
+                    if let Some(old) = capture.take_if(|old| !old.matches(session.mode())) {
+                        retiring.retire(old);
                     }
+                    starting = true;
                 }
-                Some(Event::StreamOff | Event::Disconnect) => stop(&mut gadget, &mut capture),
+                Some(Event::StreamOff | Event::Disconnect) => {
+                    starting = false;
+                    stop(&mut gadget, &mut capture);
+                    pointing.command(Command::Stop);
+                }
                 Some(Event::Connect) | None => {}
             }
         } else if ready.buffer {
-            if let Some(source) = &mut capture {
-                if let Err(error) = gadget.send(|| source.next()) {
-                    // The queue is already gone when the host has just stopped the stream.
-                    if error.raw_os_error() != Some(libc::ENODEV) {
-                        println!("send: {error}");
-                    }
-                    stop(&mut gadget, &mut capture);
+            let sent = match &mut capture {
+                _ if starting => {
+                    std::thread::sleep(FILLER_INTERVAL);
+                    let mode = session.mode();
+                    Some(gadget.send(|| Ok(blank_jpeg(mode.width, mode.height))))
                 }
+                Some(source) => Some(gadget.send(|| source.next())),
+                None => None,
+            };
+            if let Some(Err(error)) = sent {
+                // The queue is already gone when the host has just stopped the stream.
+                if error.raw_os_error() != Some(libc::ENODEV) {
+                    println!("send: {error}");
+                    capture = None;
+                }
+                stop(&mut gadget, &mut capture);
+            }
+            if let Some(target) = capture.as_mut().and_then(Capture::take_target) {
+                if session.settings().tracking.is_some_and(|mode| mode != 0) {
+                    pointing.follow(target);
+                }
+            }
+        }
+        if starting {
+            let mode = session.mode();
+            // Exiting would drop the camera from USB, so a failed start is only logged.
+            let result = if retiring.done() {
+                starting = false;
+                open(&session, capture.take()).and_then(|mut opened| {
+                    if !gadget.streaming() {
+                        stream(&mut gadget, &session, || opened.next())?;
+                    }
+                    capture = Some(opened);
+                    Ok(())
+                })
+            } else if !gadget.streaming() {
+                // The host gives up on a stream that takes more than 5 s to start.
+                stream(&mut gadget, &session, || {
+                    Ok(blank_jpeg(mode.width, mode.height))
+                })
+            } else {
+                Ok(())
+            };
+            if let Err(error) = result {
+                println!("start: {error}");
+                starting = false;
+                gadget.stop();
             }
         }
     }

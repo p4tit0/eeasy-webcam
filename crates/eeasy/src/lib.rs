@@ -11,7 +11,9 @@ use protocol::{
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
-pub const NAMES: [&str; 10] = [
+const TRACKING: [&str; 3] = ["off", "person", "face"];
+
+pub const NAMES: [&str; 11] = [
     "brightness",
     "contrast",
     "saturation",
@@ -22,6 +24,7 @@ pub const NAMES: [&str; 10] = [
     "white-balance-auto",
     "mirror",
     "flip",
+    "tracking",
 ];
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -119,7 +122,10 @@ pub fn parse(words: &[String]) -> Result<Settings, String> {
             "off" => Some(false),
             _ => None,
         };
-        if let Some(field) = switch(&mut settings, name) {
+        if name == "tracking" {
+            let mode = TRACKING.iter().position(|&mode| mode == value);
+            settings.tracking = Some(mode.ok_or_else(invalid)? as i16);
+        } else if let Some(field) = switch(&mut settings, name) {
             *field = Some(on_off.ok_or_else(invalid)?);
         } else if let Some(field) = number(&mut settings, name) {
             *field = Some(match on_off {
@@ -139,7 +145,10 @@ pub fn describe(settings: &Settings) -> String {
     NAMES
         .iter()
         .filter_map(|&name| {
-            let value = if let Some(field) = switch(&mut settings, name) {
+            let value = if name == "tracking" {
+                let mode = usize::try_from(settings.tracking?).ok()?;
+                (*TRACKING.get(mode)?).to_string()
+            } else if let Some(field) = switch(&mut settings, name) {
                 if (*field)? { "on" } else { "off" }.to_string()
             } else {
                 (*number(&mut settings, name)?)?.to_string()

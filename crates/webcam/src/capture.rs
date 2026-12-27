@@ -9,16 +9,18 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use uvc::Mode;
+use vendor::detector::{Detections, Detector};
 use vendor::encoder::{is_jpeg, Encoder};
 use vendor::image::Isp;
-use webcam::{read_frame, write_frame, Command as Change, Image};
+use webcam::{read_frame, select, write_frame, Command as Change, Image, Target, TrackingMode};
 
 pub const COMMAND: &str = "capture";
 
 const FRAME_TIMEOUT: Duration = Duration::from_secs(2);
 // Covers the start of the pipeline as well as a single frame.
 const PIPE_TIMEOUT_MS: i32 = 6000;
-const EXIT_TIMEOUT: Duration = Duration::from_secs(5);
+// Stopping the detectors alone takes about 10 s.
+const EXIT_TIMEOUT: Duration = Duration::from_secs(20);
 const BIT_RATE: u32 = 60_000_000;
 
 /// Body of the child: frames go to what was stdout until the parent closes it.
@@ -35,6 +37,9 @@ pub fn serve(width: u32, height: u32, fps: u32) -> io::Result<()> {
     let isp = Isp::open().map_err(io::Error::other)?;
     let mut image = Image::default();
     let changes = receive_changes();
+    let mut mode = TrackingMode::Off;
+    // Declared after the encoder so that it is stopped before the pipeline.
+    let mut detector: Option<(Detector, Receiver<Detections>)> = None;
     loop {
         let frame = encoder.next(FRAME_TIMEOUT).map_err(io::Error::other)?;
         // Applied only once frames flow, so the pipeline start cannot undo them.
@@ -46,9 +51,24 @@ pub fn serve(width: u32, height: u32, fps: u32) -> io::Result<()> {
                 },
                 Change::Mirror(mirror, flip) => encoder.mirror(mirror, flip),
                 Change::Move(..) | Change::Stop => Ok(()),
+                Change::Tracking(value) => {
+                    mode = TrackingMode::from(value);
+                    // Started on first use: it cannot be restarted in this process.
+                    if mode != TrackingMode::Off && detector.is_none() {
+                        detector = Some(Detector::start().map_err(io::Error::other)?);
+                    }
+                    Ok(())
+                }
             };
             if let Err(error) = result {
                 eprintln!("{change}: {error}");
+            }
+        }
+        if mode != TrackingMode::Off {
+            if let Some((_, results)) = &detector {
+                if let Some(found) = results.try_iter().last() {
+                    write_frame(&mut output, &message(select(mode, &found)))?;
+                }
             }
         }
         if is_jpeg(&frame) && write_frame(&mut output, &frame).is_err() {
@@ -73,9 +93,34 @@ fn receive_changes() -> Receiver<Change> {
     changes
 }
 
+const TARGET: &str = "target";
+
+fn message(target: Option<Target>) -> Vec<u8> {
+    match target {
+        Some(Target { x1, y1, x2, y2 }) => format!("{TARGET} {x1} {y1} {x2} {y2}"),
+        None => TARGET.to_string(),
+    }
+    .into_bytes()
+}
+
+fn parse_message(message: &[u8]) -> Option<Option<Target>> {
+    let words = std::str::from_utf8(message).ok()?.strip_prefix(TARGET)?;
+    let numbers: Vec<i32> = words
+        .split(' ')
+        .filter_map(|word| word.parse().ok())
+        .collect();
+    Some(match numbers[..] {
+        [x1, y1, x2, y2] => Some(Target { x1, y1, x2, y2 }),
+        _ => None,
+    })
+}
+
 pub struct Capture {
     child: Child,
     frames: Option<BufReader<ChildStdout>>,
+    target: Option<Option<Target>>,
+    mode: Mode,
+    detecting: bool,
 }
 
 impl Capture {
@@ -89,17 +134,53 @@ impl Capture {
             .stdout(Stdio::piped())
             .spawn()?;
         let frames = child.stdout.take().map(BufReader::new);
-        Ok(Self { child, frames })
+        Ok(Self {
+            child,
+            frames,
+            target: None,
+            mode,
+            detecting: false,
+        })
+    }
+
+    pub fn matches(&self, mode: Mode) -> bool {
+        (self.mode.width, self.mode.height, self.mode.interval)
+            == (mode.width, mode.height, mode.interval)
+    }
+
+    /// The detectors are slow to stop, so a process running them is worth keeping
+    /// between streams.
+    pub fn detecting(&self) -> bool {
+        self.detecting
     }
 
     pub fn set(&mut self, change: Change) {
+        if matches!(change, Change::Tracking(mode) if mode != 0) {
+            self.detecting = true;
+        }
         if let Some(input) = &mut self.child.stdin {
             // A dead child is noticed when its frames stop.
             let _ = writeln!(input, "{change}");
         }
     }
 
+    /// Where the detectors last saw the target, if they have reported since the
+    /// last call.
+    pub fn take_target(&mut self) -> Option<Option<Target>> {
+        self.target.take()
+    }
+
     pub fn next(&mut self) -> io::Result<Vec<u8>> {
+        loop {
+            let data = self.receive()?;
+            match parse_message(&data) {
+                Some(target) => self.target = Some(target),
+                None => return Ok(data),
+            }
+        }
+    }
+
+    fn receive(&mut self) -> io::Result<Vec<u8>> {
         let frames = self
             .frames
             .as_mut()

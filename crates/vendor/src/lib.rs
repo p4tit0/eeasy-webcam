@@ -1,4 +1,5 @@
 pub mod capture;
+pub mod detector;
 pub mod encoder;
 pub mod image;
 

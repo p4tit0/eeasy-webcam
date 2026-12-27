@@ -14,7 +14,11 @@ and applied again on the next start. Removing the file restores the defaults.
 
 The process that owns the USB video node starts a capture child
 (`webcam capture WIDTH HEIGHT FPS`) for every stream, because the vendor
-pipeline cannot be started twice in one process.
+pipeline cannot be started twice in one process. A child that ran the detectors
+takes about 10 s to exit, and the host gives up on a stream that is not running
+after 5 s, so grey frames are sent meanwhile. A host that gives up anyway leaves
+the video function refusing every later stream until the camera restarts. A
+child with detectors is also kept between streams of the same mode.
 
 ## Starting on boot
 

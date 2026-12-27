@@ -25,6 +25,8 @@ pub struct Settings {
     pub white_balance_auto: Option<i16>,
     pub mirror: Option<bool>,
     pub flip: Option<bool>,
+    /// 0 off, 1 person, 2 face.
+    pub tracking: Option<i16>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,6 +86,7 @@ mod tests {
             white_balance_auto: Some(i16::MIN),
             mirror: Some(false),
             flip: Some(false),
+            tracking: Some(i16::MIN),
         };
         assert!(encode(&Request::Set(full.clone())).unwrap().len() <= MAX_MESSAGE);
         assert!(encode(&Response::Settings(full)).unwrap().len() <= MAX_MESSAGE);

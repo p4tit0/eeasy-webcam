@@ -33,12 +33,19 @@ pub enum Request {
     Get,
     Set(Settings),
     Restore,
+    /// Steps relative to where the camera is, positive to the right and up.
+    Move {
+        pan: i16,
+        tilt: i16,
+    },
+    Stop,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Response {
     Info { version: String },
     Settings(Settings),
+    Done,
     Error(String),
 }
 

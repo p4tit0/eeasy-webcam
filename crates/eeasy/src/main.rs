@@ -5,7 +5,7 @@ use protocol::{Request, Response};
 
 fn usage() -> String {
     format!(
-        "usage: eeasy info | get | set NAME=VALUE... | restore\nnames: {}",
+        "usage: eeasy info | get | set NAME=VALUE... | restore | move PAN TILT | stop\nnames: {}",
         NAMES.join(", ")
     )
 }
@@ -16,6 +16,11 @@ fn request(arguments: &[String]) -> Result<Request, Error> {
         ("info", []) => Request::Info,
         ("get", []) => Request::Get,
         ("restore", []) => Request::Restore,
+        ("move", [pan, tilt]) => Request::Move {
+            pan: pan.parse()?,
+            tilt: tilt.parse()?,
+        },
+        ("stop", []) => Request::Stop,
         ("set", [_, ..]) => Request::Set(parse(rest)?),
         _ => return Err(usage().into()),
     })
@@ -27,6 +32,7 @@ fn run() -> Result<(), Error> {
     match Camera::open()?.request(&request)? {
         Response::Info { version } => println!("camera program {version}"),
         Response::Settings(settings) => print!("{}", describe(&settings)),
+        Response::Done => {}
         Response::Error(error) => return Err(error.into()),
     }
     Ok(())

@@ -29,6 +29,19 @@ are saved on the camera after 3 s, so unplugging it sooner loses them.
 The same image controls are also available to any application through UVC.
 Some systems cache UVC values and keep showing the old one after `eeasy set`.
 
+## Pan and tilt
+
+```sh
+target/release/eeasy move 300 0     # right
+target/release/eeasy move 0 -100    # down
+target/release/eeasy stop
+```
+
+Values are motor steps relative to the current position, positive to the right
+and up, at most 9000 for pan and 900 for tilt per command. The motors have no
+end sensors: a movement past the mechanical limit keeps clicking until it ends
+or `stop` is sent.
+
 ## Permissions
 
 On Linux, if `eeasy` cannot open the camera:

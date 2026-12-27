@@ -6,11 +6,13 @@ use std::path::Path;
 use protocol::Settings;
 use uvc::Control;
 
-/// A change to apply to the running pipeline.
+/// A change to apply to the running pipeline or to the motors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
     Control(Control, i16),
     Mirror(bool, bool),
+    Move(i16, i16),
+    Stop,
 }
 
 impl fmt::Display for Command {
@@ -20,6 +22,9 @@ impl fmt::Display for Command {
             Self::Mirror(mirror, flip) => {
                 write!(formatter, "mirror {} {}", u8::from(mirror), u8::from(flip))
             }
+            // The motors are driven by the main process, never sent to the pipeline.
+            Self::Move(pan, tilt) => write!(formatter, "move {pan} {tilt}"),
+            Self::Stop => formatter.write_str("stop"),
         }
     }
 }

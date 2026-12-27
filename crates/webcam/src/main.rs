@@ -1,6 +1,7 @@
 mod capture;
 mod control;
 mod gadget;
+mod motor;
 
 use std::io;
 use std::path::Path;
@@ -8,11 +9,12 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use protocol::Settings;
-use webcam::{load, response, save, Session};
+use webcam::{load, response, save, Command, Session};
 
 use capture::Capture;
 use control::ControlInterface;
 use gadget::{Event, Gadget};
+use motor::Motor;
 
 const SETTINGS: &str = "/data/custom/settings.json";
 // A slider sends many values; only the last one is worth writing to flash.
@@ -93,17 +95,30 @@ fn run(control: &str, ready_file: &str, node_file: &str) -> io::Result<()> {
     let mut session = Session::new();
     session.apply(&load(Path::new(SETTINGS)));
     let mut saver = Saver::default();
+    // Without motors the camera still works, so a failure is only logged.
+    let motor = Motor::open()
+        .inspect_err(|error| println!("motors: {error}"))
+        .ok();
     let mut capture: Option<Capture> = None;
     loop {
         let ready = gadget.wait(control.descriptor(), saver.timeout())?;
         saver.run(session.settings());
         if ready.other {
-            let changes = control.serve(&mut session)?;
-            if !changes.is_empty() {
-                saver.changed();
-            }
-            if let Some(running) = &mut capture {
-                changes.into_iter().for_each(|change| running.set(change));
+            for change in control.serve(&mut session)? {
+                let moved = match change {
+                    Command::Move(pan, tilt) => motor.as_ref().map(|motor| motor.run(pan, tilt)),
+                    Command::Stop => motor.as_ref().map(Motor::stop),
+                    _ => {
+                        saver.changed();
+                        if let Some(running) = &mut capture {
+                            running.set(change);
+                        }
+                        None
+                    }
+                };
+                if let Some(Err(error)) = moved {
+                    println!("{change}: {error}");
+                }
             }
         }
         if ready.event {

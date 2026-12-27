@@ -45,6 +45,7 @@ pub fn serve(width: u32, height: u32, fps: u32) -> io::Result<()> {
                     None => Ok(()),
                 },
                 Change::Mirror(mirror, flip) => encoder.mirror(mirror, flip),
+                Change::Move(..) | Change::Stop => Ok(()),
             };
             if let Err(error) = result {
                 eprintln!("{change}: {error}");

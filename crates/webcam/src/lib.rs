@@ -145,6 +145,14 @@ impl Session {
                 commands = self.restore();
                 Response::Settings(self.effective())
             }
+            Ok(Request::Move { pan, tilt }) => {
+                commands = vec![Command::Move(pan, tilt)];
+                Response::Done
+            }
+            Ok(Request::Stop) => {
+                commands = vec![Command::Stop];
+                Response::Done
+            }
             Err(error) => Response::Error(error.to_string()),
         };
         (protocol::encode(&response).unwrap_or_default(), commands)
@@ -192,6 +200,20 @@ impl Session {
             self.controls.handle(setup, received)
         }
     }
+}
+
+const PAN_STEPS: u16 = 9000;
+const TILT_STEPS: u16 = 900;
+
+/// The driver's movement: pan direction and steps, then tilt direction and steps.
+/// The limits are the longest movements of the vendor application.
+pub fn movement(pan: i16, tilt: i16) -> [u32; 4] {
+    [
+        u32::from(pan < 0),
+        u32::from(pan.unsigned_abs().min(PAN_STEPS)),
+        if tilt > 0 { 3 } else { 2 },
+        u32::from(tilt.unsigned_abs().min(TILT_STEPS)),
+    ]
 }
 
 /// `struct uvc_request_data` as words: the length followed by the bytes.

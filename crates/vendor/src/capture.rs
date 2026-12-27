@@ -6,7 +6,9 @@ use libloading::Library;
 
 use crate::{load, VendorError};
 
-const DEVICE: &CStr = c"ippu-0-0-1-0-201001";
+pub(crate) const SERVICE: &str = "libcam_svc.so";
+pub(crate) const VIDEO: &str = "libvideo.so";
+pub(crate) const DEVICE: &CStr = c"ippu-0-0-1-0-201001";
 const WIDTH: u32 = 2560;
 const HEIGHT: u32 = 1440;
 const FPS: u32 = 25;
@@ -19,12 +21,24 @@ const FRAME_UV: usize = 0x30 / 4;
 pub const HEADER_WORDS: usize = 32;
 
 #[repr(C)]
-struct SourceParameters {
+pub(crate) struct SourceParameters {
     height: u32,
     width: u32,
     fps: u32,
     fps_float: f32,
     unknown: [u32; 8],
+}
+
+impl SourceParameters {
+    pub(crate) fn new(width: u32, height: u32, fps: u32) -> Self {
+        Self {
+            height,
+            width,
+            fps,
+            fps_float: fps as f32,
+            unknown: [0; 8],
+        }
+    }
 }
 
 #[repr(C)]
@@ -34,7 +48,7 @@ struct FrameCallback {
     callback: extern "C" fn(*mut c_void, *mut c_void) -> c_int,
 }
 
-type StreamFn = unsafe extern "C" fn(*mut c_void) -> c_int;
+pub(crate) type StreamFn = unsafe extern "C" fn(*mut c_void) -> c_int;
 type ReturnFn = unsafe extern "C" fn(*mut c_void);
 
 struct Context {
@@ -74,7 +88,11 @@ pub struct Camera {
     _libraries: [Library; 2],
 }
 
-fn symbol<T: Copy>(library: &Library, name: &str, symbol: &str) -> Result<T, VendorError> {
+pub(crate) fn symbol<T: Copy>(
+    library: &Library,
+    name: &str,
+    symbol: &str,
+) -> Result<T, VendorError> {
     // SAFETY: every caller states the signature recorded in docs/vendor-abi.md.
     unsafe { library.get::<T>(symbol.as_bytes()) }
         .map(|found| *found)
@@ -84,7 +102,7 @@ fn symbol<T: Copy>(library: &Library, name: &str, symbol: &str) -> Result<T, Ven
         })
 }
 
-fn check(function: &'static str, code: c_int) -> Result<(), VendorError> {
+pub(crate) fn check(function: &'static str, code: c_int) -> Result<(), VendorError> {
     if code == 0 {
         Ok(())
     } else {
@@ -92,7 +110,7 @@ fn check(function: &'static str, code: c_int) -> Result<(), VendorError> {
     }
 }
 
-fn stock_app_running() -> bool {
+pub(crate) fn stock_app_running() -> bool {
     std::fs::read_dir("/proc").is_ok_and(|entries| {
         entries.flatten().any(|entry| {
             std::fs::read_to_string(entry.path().join("comm"))
@@ -106,8 +124,6 @@ impl Camera {
         if stock_app_running() {
             return Err(VendorError::Busy);
         }
-        const SERVICE: &str = "libcam_svc.so";
-        const VIDEO: &str = "libvideo.so";
         let service = load(SERVICE)?;
         let video = load(VIDEO)?;
 
@@ -163,13 +179,7 @@ impl Camera {
                 "video_stream_set_camera_source",
                 set_source(stream, DEVICE.as_ptr()),
             )?;
-            let parameters = SourceParameters {
-                height: HEIGHT,
-                width: WIDTH,
-                fps: FPS,
-                fps_float: FPS as f32,
-                unknown: [0; 8],
-            };
+            let parameters = SourceParameters::new(WIDTH, HEIGHT, FPS);
             check(
                 "video_stream_set_src_para",
                 set_parameters(stream, &parameters),

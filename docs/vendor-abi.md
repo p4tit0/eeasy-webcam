@@ -66,3 +66,42 @@ Confirmed on the camera; 32-bit words at these offsets:
 - Frames must be returned, or the pipeline runs out of buffers.
 - Stopping the original app after the USB function was removed oopses the kernel
   and disconnects USB; capture keeps working.
+
+## Encoder (`librecorder.so`)
+
+Recovered from `mjpeg_record_start` in `libuvc.so`. The order is:
+`video_stream_create`, `video_rec_creat`, `video_rec_set_video_stream`,
+`video_stream_set_camera_source`, `video_stream_set_src_para`,
+`video_rec_set_para`, `video_rec_set_stream_cb`, `video_rec_start` (which
+starts the camera). To stop: `video_rec_stop`, `video_rec_release`,
+`video_stream_release`.
+
+```c
+void *video_rec_creat(void);
+int video_rec_set_video_stream(void *recorder, void *stream);
+int video_rec_set_para(void *recorder, const uint32_t *parameters);
+int video_rec_set_stream_cb(void *recorder, const struct stream_cb *cb);
+
+struct stream_cb {
+    void *context;
+    int (*callback)(void *context, const struct packet *packet); /* return 0 */
+};
+
+struct packet {
+    uint32_t unknown;
+    const uint8_t *data;
+    uint32_t size;
+};
+```
+
+Recorder parameters, as 32-bit words by byte offset; zero keeps the default:
+
+| Offset | Content |
+|---|---|
+| `0x00`, `0x04` | width, height |
+| `0x08` | bit rate in bits per second |
+| `0x14` | codec, 3 is MJPEG |
+| `0x38` | output container, 2 for a raw stream |
+
+Stopping the pipeline logs `Vbuf destory pool error`, and a second start in the same
+process hangs. A new process works, so each stream uses its own.

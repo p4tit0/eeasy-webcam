@@ -1,4 +1,5 @@
 mod capture;
+mod control;
 mod gadget;
 
 use std::io;
@@ -10,6 +11,7 @@ use protocol::Settings;
 use webcam::{load, response, save, Session};
 
 use capture::Capture;
+use control::ControlInterface;
 use gadget::{Event, Gadget};
 
 const SETTINGS: &str = "/data/custom/settings.json";
@@ -72,16 +74,39 @@ fn stop(gadget: &mut Gadget, capture: &mut Option<Capture>) {
     }
 }
 
-fn run(path: &str) -> io::Result<()> {
-    let mut gadget = Gadget::open(path)?;
+/// The video node only exists once the gadget is bound, which the script does
+/// after the control interface has its descriptors.
+fn video_node(path: &str) -> io::Result<String> {
+    for _ in 0..150 {
+        if let Ok(node) = std::fs::read_to_string(path) {
+            return Ok(node.trim().to_string());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Err(io::Error::other("no video node"))
+}
+
+fn run(control: &str, ready_file: &str, node_file: &str) -> io::Result<()> {
+    let mut control = ControlInterface::open(Path::new(control))?;
+    std::fs::write(ready_file, "")?;
+    let mut gadget = Gadget::open(&video_node(node_file)?)?;
     let mut session = Session::new();
     session.apply(&load(Path::new(SETTINGS)));
     let mut saver = Saver::default();
     let mut capture: Option<Capture> = None;
     loop {
-        let (event, buffer) = gadget.wait(saver.timeout())?;
+        let ready = gadget.wait(control.descriptor(), saver.timeout())?;
         saver.run(session.settings());
-        if event {
+        if ready.other {
+            let changes = control.serve(&mut session)?;
+            if !changes.is_empty() {
+                saver.changed();
+            }
+            if let Some(running) = &mut capture {
+                changes.into_iter().for_each(|change| running.set(change));
+            }
+        }
+        if ready.event {
             match gadget.event()? {
                 Some(Event::Setup(setup)) => {
                     let reply = session.setup(&setup);
@@ -112,7 +137,7 @@ fn run(path: &str) -> io::Result<()> {
                 Some(Event::StreamOff | Event::Disconnect) => stop(&mut gadget, &mut capture),
                 Some(Event::Connect) | None => {}
             }
-        } else if buffer {
+        } else if ready.buffer {
             if let Some(source) = &mut capture {
                 if let Err(error) = gadget.send(|| source.next()) {
                     // The queue is already gone when the host has just stopped the stream.
@@ -139,9 +164,14 @@ fn main() -> ExitCode {
     let result = if arguments.first().map(String::as_str) == Some(capture::COMMAND) {
         capture_command(&arguments[1..])
     } else {
-        match std::env::var("UVC_DEVICE") {
-            Ok(path) => run(&path),
-            Err(_) => Err(io::Error::other("UVC_DEVICE is not set")),
+        let variable = |name| std::env::var(name);
+        match (
+            variable("CONTROL_DIR"),
+            variable("READY_FILE"),
+            variable("UVC_NODE_FILE"),
+        ) {
+            (Ok(control), Ok(ready_file), Ok(node_file)) => run(&control, &ready_file, &node_file),
+            _ => Err(io::Error::other("the program is started by gadget.sh")),
         }
     };
     match result {

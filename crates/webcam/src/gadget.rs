@@ -2,7 +2,7 @@
 
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::fs::OpenOptionsExt;
 
 const SUBSCRIBE_EVENT: u32 = 0x4020_565a;
@@ -37,6 +37,12 @@ pub enum Event {
 struct Buffer {
     address: *mut u8,
     length: usize,
+}
+
+pub struct Ready {
+    pub event: bool,
+    pub buffer: bool,
+    pub other: bool,
 }
 
 pub struct Gadget {
@@ -78,22 +84,27 @@ impl Gadget {
         }
     }
 
-    /// Waits for an event, or for a free buffer while streaming. Returns both flags.
-    pub fn wait(&self, timeout_ms: i32) -> io::Result<(bool, bool)> {
+    /// Waits for a video event, a free buffer while streaming, or input on `other`.
+    pub fn wait(&self, other: RawFd, timeout_ms: i32) -> io::Result<Ready> {
         let buffer = if self.streaming() { libc::POLLOUT } else { 0 };
-        let mut poll = libc::pollfd {
-            fd: self.file.as_raw_fd(),
-            events: libc::POLLPRI | buffer,
+        let mut polls = [
+            (self.file.as_raw_fd(), libc::POLLPRI | buffer),
+            (other, libc::POLLIN),
+        ]
+        .map(|(fd, events)| libc::pollfd {
+            fd,
+            events,
             revents: 0,
-        };
-        // SAFETY: one valid pollfd.
-        if unsafe { libc::poll(&mut poll, 1, timeout_ms) } < 0 {
+        });
+        // SAFETY: the array holds as many entries as stated.
+        if unsafe { libc::poll(polls.as_mut_ptr(), polls.len() as _, timeout_ms) } < 0 {
             return Err(io::Error::last_os_error());
         }
-        Ok((
-            poll.revents & libc::POLLPRI != 0,
-            poll.revents & libc::POLLOUT != 0,
-        ))
+        Ok(Ready {
+            event: polls[0].revents & libc::POLLPRI != 0,
+            buffer: polls[0].revents & libc::POLLOUT != 0,
+            other: polls[1].revents != 0,
+        })
     }
 
     pub fn event(&self) -> io::Result<Option<Event>> {

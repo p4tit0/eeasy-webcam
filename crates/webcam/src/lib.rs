@@ -2,9 +2,10 @@
 
 use std::io::{self, Read, Write};
 
-use protocol::Settings;
+use protocol::{Request, Response, Settings};
 use uvc::{Control, Controls, Mode, Negotiation, Range, Reply, Setup};
 
+pub mod functionfs;
 mod image;
 mod settings;
 
@@ -126,6 +127,27 @@ impl Session {
             .map(|&(control, range)| Command::Control(control, range.default))
             .chain([Command::Mirror(false, false)])
             .collect()
+    }
+
+    /// A message from the control interface: the response and what to apply.
+    pub fn request(&mut self, message: &[u8]) -> (Vec<u8>, Vec<Command>) {
+        let mut commands = Vec::new();
+        let response = match protocol::decode(message) {
+            Ok(Request::Info) => Response::Info {
+                version: env!("CARGO_PKG_VERSION").to_string(),
+            },
+            Ok(Request::Get) => Response::Settings(self.effective()),
+            Ok(Request::Set(settings)) => {
+                commands = self.apply(&settings);
+                Response::Settings(self.effective())
+            }
+            Ok(Request::Restore) => {
+                commands = self.restore();
+                Response::Settings(self.effective())
+            }
+            Err(error) => Response::Error(error.to_string()),
+        };
+        (protocol::encode(&response).unwrap_or_default(), commands)
     }
 
     fn remember(&mut self, control: Control, value: i16) {

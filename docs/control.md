@@ -1,0 +1,52 @@
+# Control from the PC
+
+The camera has a third USB interface (class `ff`, subclass `42`) next to the
+video ones. The `eeasy` tool uses it:
+
+```sh
+cargo build --release -p eeasy
+target/release/eeasy get
+target/release/eeasy set brightness=10 mirror=on
+target/release/eeasy restore
+target/release/eeasy info
+```
+
+| Name | Values |
+| --- | --- |
+| `brightness` | -64 to 64 |
+| `contrast` | 0 to 255 |
+| `saturation` | 0 to 255 |
+| `hue` | -90 to 90 |
+| `sharpness` | 0 to 8 |
+| `power-line` | 0 off, 1 50 Hz, 2 60 Hz |
+| `white-balance` | 2800 to 6500, used when automatic is off |
+| `white-balance-auto` | on or off |
+| `mirror`, `flip` | on or off |
+
+Values out of range are limited to the range. Changes apply while streaming and
+are saved on the camera after 3 s, so unplugging it sooner loses them.
+
+The same image controls are also available to any application through UVC.
+Some systems cache UVC values and keep showing the old one after `eeasy set`.
+
+## Permissions
+
+On Linux, if `eeasy` cannot open the camera:
+
+```sh
+sudo cp host/70-eeasy-webcam.rules /etc/udev/rules.d/
+sudo udevadm control --reload
+```
+
+and plug the camera in again. On Windows the camera asks for the WinUSB driver
+by itself. Windows has not been tested yet.
+
+## Protocol
+
+A request is a vendor control transfer to the interface: request 1 (out) carries
+a JSON `Request`, request 2 (in) returns the JSON `Response`, both at most
+1024 bytes. The types are in `crates/protocol`.
+
+On the camera the interface is a FunctionFS function without endpoints. The
+program describes it before `gadget.sh` binds the gadget, which happens only
+once: binding the video function a second time corrupts it in this kernel.

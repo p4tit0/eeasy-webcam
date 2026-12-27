@@ -2,7 +2,8 @@
 
 `crates/webcam` makes the camera a UVC webcam without the vendor application:
 MJPEG at 1280x720, 1920x1080 and 2560x1440, at 25 or 15 frames per second.
-Image controls go to the sensor, also while streaming: brightness, contrast,
+Image controls go to the sensor, also while streaming (see
+[control.md](control.md) to change them with `eeasy`): brightness, contrast,
 saturation, hue, sharpness, power line frequency and white balance (automatic or
 2800 to 6500 K, an approximation). Backlight compensation is listed because the
 kernel advertises it, but it only accepts off: the sensor's version blackens the

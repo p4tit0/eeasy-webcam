@@ -8,11 +8,13 @@ use uvc::{Control, Controls, Mode, Negotiation, Range, Reply, Setup};
 mod blank;
 pub mod functionfs;
 mod image;
+mod remote;
 mod settings;
 mod tracking;
 
 pub use blank::blank_jpeg;
 pub use image::Image;
+pub use remote::{key_event, Action, Remote};
 pub use settings::{load, save, Command};
 pub use tracking::{select, Mode as TrackingMode, Target, Tracker};
 
@@ -77,6 +79,7 @@ impl Session {
         all.mirror.get_or_insert(false);
         all.flip.get_or_insert(false);
         all.tracking.get_or_insert(0);
+        all.privacy.get_or_insert(false);
         all
     }
 
@@ -97,6 +100,7 @@ impl Session {
             ));
         }
         commands.extend(settings.tracking.map(Command::Tracking));
+        commands.extend(settings.privacy.map(Command::Privacy));
         commands
     }
 
@@ -126,6 +130,10 @@ impl Session {
             self.settings.tracking = Some(mode);
             commands.push(Command::Tracking(mode));
         }
+        if let Some(on) = new.privacy {
+            self.settings.privacy = Some(on);
+            commands.push(Command::Privacy(on));
+        }
         commands
     }
 
@@ -136,7 +144,11 @@ impl Session {
             .iter()
             .filter(|&&(control, _)| control != Control::BacklightCompensation)
             .map(|&(control, range)| Command::Control(control, range.default))
-            .chain([Command::Mirror(false, false), Command::Tracking(0)])
+            .chain([
+                Command::Mirror(false, false),
+                Command::Tracking(0),
+                Command::Privacy(false),
+            ])
             .collect()
     }
 
@@ -215,6 +227,26 @@ impl Session {
 
 const PAN_STEPS: u16 = 9000;
 const TILT_STEPS: u16 = 900;
+
+// Measured from the front with the lens level, short of the mechanical stops.
+const PAN_RANGE: (i32, i32) = (-2300, 2300);
+const TILT_RANGE: (i32, i32) = (-550, 300);
+
+/// Shortens a movement so that the motors never run into their stops, where they
+/// would keep counting steps without moving.
+pub fn bounded(pan: i16, tilt: i16, position: (i32, i32)) -> (i16, i16) {
+    let within = |step: i16, from: i32, (low, high): (i32, i32)| {
+        if step == 0 {
+            0
+        } else {
+            ((from + i32::from(step)).clamp(low, high) - from) as i16
+        }
+    };
+    (
+        within(pan, position.0, PAN_RANGE),
+        within(tilt, position.1, TILT_RANGE),
+    )
+}
 
 /// The driver's movement: pan direction and steps, then tilt direction and steps.
 /// The limits are the longest movements of the vendor application.

@@ -14,6 +14,7 @@ pub enum Command {
     Move(i16, i16),
     Stop,
     Tracking(i16),
+    Privacy(bool),
 }
 
 impl fmt::Display for Command {
@@ -27,6 +28,7 @@ impl fmt::Display for Command {
             Self::Move(pan, tilt) => write!(formatter, "move {pan} {tilt}"),
             Self::Stop => formatter.write_str("stop"),
             Self::Tracking(mode) => write!(formatter, "tracking {mode}"),
+            Self::Privacy(on) => write!(formatter, "privacy {}", u8::from(on)),
         }
     }
 }
@@ -42,6 +44,9 @@ impl Command {
         }
         if first == "tracking" {
             return Some(Self::Tracking(words.next()?.parse().ok()?));
+        }
+        if first == "privacy" {
+            return Some(Self::Privacy(words.next()? == "1"));
         }
         let selector: u8 = first.parse().ok()?;
         let control = crate::CONTROLS

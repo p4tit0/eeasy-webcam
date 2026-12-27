@@ -42,7 +42,7 @@ struct Buffer {
 pub struct Ready {
     pub event: bool,
     pub buffer: bool,
-    pub other: bool,
+    pub others: [bool; 2],
 }
 
 pub struct Gadget {
@@ -84,12 +84,14 @@ impl Gadget {
         }
     }
 
-    /// Waits for a video event, a free buffer while streaming, or input on `other`.
-    pub fn wait(&self, other: RawFd, timeout_ms: i32) -> io::Result<Ready> {
+    /// Waits for a video event, a free buffer while streaming, or input on `others`,
+    /// where a negative descriptor is ignored.
+    pub fn wait(&self, others: [RawFd; 2], timeout_ms: i32) -> io::Result<Ready> {
         let buffer = if self.streaming() { libc::POLLOUT } else { 0 };
         let mut polls = [
             (self.file.as_raw_fd(), libc::POLLPRI | buffer),
-            (other, libc::POLLIN),
+            (others[0], libc::POLLIN),
+            (others[1], libc::POLLIN),
         ]
         .map(|(fd, events)| libc::pollfd {
             fd,
@@ -103,7 +105,7 @@ impl Gadget {
         Ok(Ready {
             event: polls[0].revents & libc::POLLPRI != 0,
             buffer: polls[0].revents & libc::POLLOUT != 0,
-            other: polls[1].revents != 0,
+            others: [polls[1].revents != 0, polls[2].revents != 0],
         })
     }
 

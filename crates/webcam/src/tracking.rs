@@ -103,6 +103,13 @@ impl Tracker {
         }
     }
 
+    /// Puts the window around where the camera was sent.
+    pub fn recentre(&mut self, position: (i32, i32), now: Instant) {
+        self.centre = position;
+        self.paused_until = Some(now + MANUAL_PAUSE);
+        self.moving = false;
+    }
+
     /// A movement asked for by the PC takes precedence for a while.
     pub fn moved(&mut self, pan: i16, tilt: i16, now: Instant) {
         self.centre.0 += i32::from(pan);

@@ -162,5 +162,5 @@ A driver built into the kernel. It only counts steps: there are no end sensors.
 | `0x40045007` | pointer to `u32 {pan, tilt}`, sets the counters |
 | `0x40045008` | speed, by value |
 
-Pan direction 0 turns right and decreases the counter; tilt direction 3 moves up
+Pan direction 0 turns right and increases the counter; tilt direction 3 moves up
 and increases it, 2 moves down.

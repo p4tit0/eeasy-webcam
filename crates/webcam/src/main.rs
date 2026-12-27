@@ -1,6 +1,8 @@
 mod capture;
 mod control;
 mod gadget;
+mod infrared;
+mod led;
 mod motor;
 
 use std::io;
@@ -10,14 +12,17 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use protocol::Settings;
-use webcam::{blank_jpeg, load, response, save, Command, Session, Target, Tracker};
+use webcam::{blank_jpeg, load, response, save, Action, Command, Session, Target, Tracker};
 
 use capture::Capture;
 use control::ControlInterface;
 use gadget::{Event, Gadget};
+use infrared::Infrared;
+use led::Led;
 use motor::Motor;
 
 const SETTINGS: &str = "/data/custom/settings.json";
+const PRESETS: &str = "/data/custom/presets.json";
 // A slider sends many values; only the last one is worth writing to flash.
 const SETTLE: Duration = Duration::from_secs(3);
 const FILLER_INTERVAL: Duration = Duration::from_millis(40);
@@ -53,18 +58,89 @@ impl Saver {
 /// The motors and what they are following. Without motors the camera still
 /// works, so their failures are only logged.
 struct Pointing {
+    /// Missing until homing ends.
     motor: Option<Motor>,
+    homing: Option<JoinHandle<io::Result<Motor>>>,
     tracker: Tracker,
+    /// Positions saved with the remote.
+    presets: [Option<(i32, i32)>; 2],
 }
 
 impl Pointing {
     fn open() -> Self {
-        let motor = Motor::open()
-            .inspect_err(|error| println!("motors: {error}"))
-            .ok();
+        let presets = std::fs::read(PRESETS)
+            .ok()
+            .and_then(|bytes| protocol::decode(&bytes).ok())
+            .unwrap_or_default();
         Self {
-            motor,
+            motor: None,
+            // Homing takes long enough for USB requests to time out.
+            homing: Some(std::thread::spawn(|| Motor::open()?.home())),
             tracker: Tracker::new((0, 0)),
+            presets,
+        }
+    }
+
+    fn collect(&mut self) {
+        if !self.homing.as_ref().is_some_and(JoinHandle::is_finished) {
+            return;
+        }
+        match self.homing.take().map(JoinHandle::join) {
+            Some(Ok(Ok(motor))) => self.motor = Some(motor),
+            Some(Ok(Err(error))) => println!("motors: {error}"),
+            _ => println!("motors: homing failed"),
+        }
+    }
+
+    fn save_preset(&mut self, preset: usize) {
+        let Some(position) = self.position() else {
+            return;
+        };
+        self.presets[preset] = Some(position);
+        let temporary = format!("{PRESETS}.tmp");
+        let result = protocol::encode(&self.presets)
+            .map_err(io::Error::from)
+            .and_then(|bytes| std::fs::write(&temporary, bytes))
+            .and_then(|()| std::fs::rename(&temporary, PRESETS));
+        if let Err(error) = result {
+            println!("presets not saved: {error}");
+        }
+    }
+
+    fn position(&self) -> Option<(i32, i32)> {
+        self.motor.as_ref()?.position().ok()
+    }
+
+    fn go_to(&mut self, target: (i32, i32)) {
+        let Some(position) = self.position() else {
+            return;
+        };
+        let steps = |to: i32, from: i32| (to - from).clamp(-9000, 9000) as i16;
+        self.tracker.recentre(target, Instant::now());
+        self.run(steps(target.0, position.0), steps(target.1, position.1));
+    }
+
+    /// The remote's movements; the rest of its actions are settings.
+    fn remote(&mut self, action: Action) {
+        match action {
+            Action::Move(pan, tilt) => {
+                self.tracker.moved(0, 0, Instant::now());
+                self.run(pan, tilt);
+            }
+            Action::Release => {
+                self.run(0, 0);
+                if let Some(position) = self.position() {
+                    self.tracker.recentre(position, Instant::now());
+                }
+            }
+            Action::Centre => self.go_to((0, 0)),
+            Action::Recall(preset) => {
+                if let Some(target) = self.presets[preset] {
+                    self.go_to(target);
+                }
+            }
+            Action::Save(preset) => self.save_preset(preset),
+            _ => {}
         }
     }
 
@@ -89,6 +165,7 @@ impl Pointing {
                 Some(Ok(position)) if mode != 0 => self.tracker = Tracker::new(position),
                 _ => self.run(0, 0),
             },
+            Command::Privacy(true) => self.run(0, 0),
             _ => {}
         }
     }
@@ -116,6 +193,36 @@ impl Retiring {
     fn done(&self) -> bool {
         self.0.as_ref().is_none_or(JoinHandle::is_finished)
     }
+}
+
+/// The setting a key of the remote changes, if it changes one.
+fn pressed(action: Action, session: &Session) -> Option<Settings> {
+    let now = session.effective();
+    let mut change = Settings::default();
+    match action {
+        Action::Tracking => change.tracking = now.tracking.map(|mode| (mode + 1) % 3),
+        Action::Privacy => change.privacy = now.privacy.map(|on| !on),
+        Action::Mirror => change.mirror = now.mirror.map(|on| !on),
+        Action::Brightness(step) => change.brightness = now.brightness.map(|value| value + step),
+        _ => return None,
+    }
+    Some(change)
+}
+
+fn private(session: &Session) -> bool {
+    session.settings().privacy == Some(true)
+}
+
+/// Plain grey instead of the picture in privacy mode.
+fn shown(frame: io::Result<Vec<u8>>, session: &Session) -> io::Result<Vec<u8>> {
+    let mode = session.mode();
+    frame.map(|frame| {
+        if private(session) {
+            blank_jpeg(mode.width, mode.height)
+        } else {
+            frame
+        }
+    })
 }
 
 /// The capture process that is waiting, if any, or a new one, with the settings.
@@ -180,25 +287,38 @@ fn run(control: &str, ready_file: &str, node_file: &str) -> io::Result<()> {
     let mut saver = Saver::default();
     let mut pointing = Pointing::open();
     let mut capture: Option<Capture> = None;
+    let mut infrared = Infrared::open();
+    let mut led = Led::default();
     let mut retiring = Retiring::default();
     // The host asked for video and the capture process is not running yet.
     let mut starting = false;
     loop {
         let timeout = if starting { 100 } else { saver.timeout() };
-        let ready = gadget.wait(control.descriptor(), timeout)?;
+        led.show(gadget.streaming() && !starting && !private(&session));
+        let ready = gadget.wait([control.descriptor(), infrared.descriptor()], timeout)?;
         saver.run(session.settings());
-        if ready.other {
-            let changes = control
+        pointing.collect();
+        let mut changes = Vec::new();
+        if ready.others[0] {
+            changes = control
                 .serve(&mut session)
                 .inspect_err(|error| println!("control: {error}"))
                 .unwrap_or_default();
-            for change in changes {
-                pointing.command(change);
-                if !matches!(change, Command::Move(..) | Command::Stop) {
-                    saver.changed();
-                    if let Some(running) = &mut capture {
-                        running.set(change);
-                    }
+        }
+        if ready.others[1] {
+            for action in infrared.actions() {
+                pointing.remote(action);
+                if let Some(change) = pressed(action, &session) {
+                    changes.extend(session.apply(&change));
+                }
+            }
+        }
+        for change in changes {
+            pointing.command(change);
+            if !matches!(change, Command::Move(..) | Command::Stop) {
+                saver.changed();
+                if let Some(running) = &mut capture {
+                    running.set(change);
                 }
             }
         }
@@ -241,7 +361,7 @@ fn run(control: &str, ready_file: &str, node_file: &str) -> io::Result<()> {
                     let mode = session.mode();
                     Some(gadget.send(|| Ok(blank_jpeg(mode.width, mode.height))))
                 }
-                Some(source) => Some(gadget.send(|| source.next())),
+                Some(source) => Some(gadget.send(|| shown(source.next(), &session))),
                 None => None,
             };
             if let Some(Err(error)) = sent {
@@ -253,7 +373,7 @@ fn run(control: &str, ready_file: &str, node_file: &str) -> io::Result<()> {
                 stop(&mut gadget, &mut capture);
             }
             if let Some(target) = capture.as_mut().and_then(Capture::take_target) {
-                if session.settings().tracking.is_some_and(|mode| mode != 0) {
+                if session.settings().tracking.is_some_and(|mode| mode != 0) && !private(&session) {
                     pointing.follow(target);
                 }
             }
@@ -265,7 +385,7 @@ fn run(control: &str, ready_file: &str, node_file: &str) -> io::Result<()> {
                 starting = false;
                 open(&session, capture.take()).and_then(|mut opened| {
                     if !gadget.streaming() {
-                        stream(&mut gadget, &session, || opened.next())?;
+                        stream(&mut gadget, &session, || shown(opened.next(), &session))?;
                     }
                     capture = Some(opened);
                     Ok(())

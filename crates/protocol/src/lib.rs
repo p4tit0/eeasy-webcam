@@ -27,6 +27,8 @@ pub struct Settings {
     pub flip: Option<bool>,
     /// 0 off, 1 person, 2 face.
     pub tracking: Option<i16>,
+    /// The picture is replaced by plain grey.
+    pub privacy: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,6 +89,7 @@ mod tests {
             mirror: Some(false),
             flip: Some(false),
             tracking: Some(i16::MIN),
+            privacy: Some(false),
         };
         assert!(encode(&Request::Set(full.clone())).unwrap().len() <= MAX_MESSAGE);
         assert!(encode(&Response::Settings(full)).unwrap().len() <= MAX_MESSAGE);

@@ -23,6 +23,7 @@ target/release/eeasy info
 | `white-balance-auto` | on or off |
 | `mirror`, `flip` | on or off |
 | `tracking` | off, person or face |
+| `privacy` | on or off |
 
 Values out of range are limited to the range. Changes apply while streaming and
 are saved on the camera after 3 s, so unplugging it sooner loses them.
@@ -40,8 +41,10 @@ target/release/eeasy stop
 
 Values are motor steps relative to the current position, positive to the right
 and up, at most 9000 for pan and 900 for tilt per command. The motors have no
-end sensors: a movement past the mechanical limit keeps clicking until it ends
-or `stop` is sent.
+end sensors, so on every start the camera turns against its stops to find the
+front, which clicks for a few seconds, and ignores movements for up to 20 s.
+Afterwards movements are cut at 2300 steps to either side of the front, 550
+down and 300 up.
 
 ## Tracking
 
@@ -57,6 +60,23 @@ a `move` or `stop` pauses it for 3 s.
 
 Stopping the detectors takes about 10 s. If the resolution or frame rate changes
 after tracking was used, the video is plain grey for that long.
+
+## Remote control
+
+| Key | Action |
+| --- | --- |
+| Arrows | move while held |
+| OK | face the front |
+| AI | tracking: off, person, face |
+| Power | privacy: black video |
+| 1, 2 | go to a saved position; hold for 2 s to save it |
+| Gear | mirror |
+| Volume - and + | brightness |
+
+The same privacy mode is `eeasy set privacy=on`.
+
+The light cannot be turned off: it is blue while the computer receives the
+picture and red otherwise, including in privacy mode.
 
 ## Permissions
 

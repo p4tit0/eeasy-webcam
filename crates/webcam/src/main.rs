@@ -2,12 +2,47 @@ mod capture;
 mod gadget;
 
 use std::io;
+use std::path::Path;
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
 
-use webcam::{response, Session};
+use protocol::Settings;
+use webcam::{load, response, save, Session};
 
 use capture::Capture;
 use gadget::{Event, Gadget};
+
+const SETTINGS: &str = "/data/custom/settings.json";
+// A slider sends many values; only the last one is worth writing to flash.
+const SETTLE: Duration = Duration::from_secs(3);
+
+#[derive(Default)]
+struct Saver {
+    since: Option<Instant>,
+}
+
+impl Saver {
+    fn changed(&mut self) {
+        self.since = Some(Instant::now());
+    }
+
+    fn timeout(&self) -> i32 {
+        if self.since.is_some() {
+            500
+        } else {
+            -1
+        }
+    }
+
+    fn run(&mut self, settings: &Settings) {
+        if self.since.is_some_and(|since| since.elapsed() >= SETTLE) {
+            self.since = None;
+            if let Err(error) = save(Path::new(SETTINGS), settings) {
+                println!("settings not saved: {error}");
+            }
+        }
+    }
+}
 
 fn start(gadget: &mut Gadget, session: &Session) -> io::Result<Capture> {
     let mode = session.mode();
@@ -18,8 +53,8 @@ fn start(gadget: &mut Gadget, session: &Session) -> io::Result<Capture> {
         10_000_000 / mode.interval
     );
     let mut capture = Capture::start(mode)?;
-    for &(control, value) in session.settings() {
-        capture.set(control, value);
+    for change in session.commands() {
+        capture.set(change);
     }
     gadget.start(
         u32::from(mode.width),
@@ -40,9 +75,12 @@ fn stop(gadget: &mut Gadget, capture: &mut Option<Capture>) {
 fn run(path: &str) -> io::Result<()> {
     let mut gadget = Gadget::open(path)?;
     let mut session = Session::new();
+    session.apply(&load(Path::new(SETTINGS)));
+    let mut saver = Saver::default();
     let mut capture: Option<Capture> = None;
     loop {
-        let (event, buffer) = gadget.wait()?;
+        let (event, buffer) = gadget.wait(saver.timeout())?;
+        saver.run(session.settings());
         if event {
             match gadget.event()? {
                 Some(Event::Setup(setup)) => {
@@ -53,10 +91,11 @@ fn run(path: &str) -> io::Result<()> {
                     }
                 }
                 Some(Event::Data(data)) => {
-                    if let (Some((control, value)), Some(running)) =
-                        (session.data(&data), &mut capture)
-                    {
-                        running.set(control, value);
+                    if let Some(change) = session.data(&data) {
+                        saver.changed();
+                        if let Some(running) = &mut capture {
+                            running.set(change);
+                        }
                     }
                 }
                 Some(Event::StreamOn) => {

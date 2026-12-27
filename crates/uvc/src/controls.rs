@@ -62,6 +62,16 @@ impl Controls {
         Self { entries }
     }
 
+    /// Takes a value from outside the host and returns it clamped.
+    pub fn set(&mut self, control: Control, value: i16) -> Option<i16> {
+        let entry = self
+            .entries
+            .iter_mut()
+            .find(|entry| entry.control == control)?;
+        entry.value = value.clamp(entry.range.min, entry.range.max);
+        Some(entry.value)
+    }
+
     /// The second value is a new setting to apply to the image.
     pub fn handle(
         &mut self,

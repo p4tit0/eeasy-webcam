@@ -79,7 +79,7 @@ impl Gadget {
     }
 
     /// Waits for an event, or for a free buffer while streaming. Returns both flags.
-    pub fn wait(&self) -> io::Result<(bool, bool)> {
+    pub fn wait(&self, timeout_ms: i32) -> io::Result<(bool, bool)> {
         let buffer = if self.streaming() { libc::POLLOUT } else { 0 };
         let mut poll = libc::pollfd {
             fd: self.file.as_raw_fd(),
@@ -87,7 +87,7 @@ impl Gadget {
             revents: 0,
         };
         // SAFETY: one valid pollfd.
-        if unsafe { libc::poll(&mut poll, 1, -1) } < 0 {
+        if unsafe { libc::poll(&mut poll, 1, timeout_ms) } < 0 {
             return Err(io::Error::last_os_error());
         }
         Ok((

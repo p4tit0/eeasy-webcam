@@ -20,6 +20,8 @@ const PARAMETER_CONTAINER: usize = 0x38 / 4;
 const CODEC_MJPEG: u32 = 3;
 const CONTAINER_RAW: u32 = 2;
 
+type Mirror = unsafe extern "C" fn(*mut c_void, c_int, c_int) -> c_int;
+
 #[repr(C)]
 struct StreamCallback {
     context: *mut c_void,
@@ -59,6 +61,7 @@ pub struct Encoder {
     release_recorder: StreamFn,
     release_stream: StreamFn,
     deinit: unsafe extern "C" fn() -> c_int,
+    set_mirror: Mirror,
     frames: Receiver<Vec<u8>>,
     // Boxed so the address handed to the library stays stable.
     _sender: Box<SyncSender<Vec<u8>>>,
@@ -86,6 +89,7 @@ impl Encoder {
             symbol(&video, VIDEO, "video_stream_set_camera_source")?;
         let set_source_parameters: Pointer = symbol(&video, VIDEO, "video_stream_set_src_para")?;
         let release_stream: StreamFn = symbol(&video, VIDEO, "video_stream_release")?;
+        let set_mirror: Mirror = symbol(&video, VIDEO, "video_stream_set_mirror")?;
         let create_recorder: Create = symbol(&record, RECORDER, "video_rec_creat")?;
         let set_stream: unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int =
             symbol(&record, RECORDER, "video_rec_set_video_stream")?;
@@ -126,6 +130,7 @@ impl Encoder {
                 release_recorder,
                 release_stream,
                 deinit,
+                set_mirror,
                 frames,
                 _sender: sender,
                 _libraries: [service, video, record],
@@ -163,6 +168,12 @@ impl Encoder {
             check("video_rec_start", start(recorder))?;
             Ok(encoder)
         }
+    }
+
+    pub fn mirror(&mut self, mirror: bool, flip: bool) -> Result<(), VendorError> {
+        // SAFETY: the stream is valid for as long as the encoder.
+        let code = unsafe { (self.set_mirror)(self.stream, mirror.into(), flip.into()) };
+        check("video_stream_set_mirror", code)
     }
 
     /// The next compressed frame.

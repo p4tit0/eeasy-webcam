@@ -2,11 +2,16 @@
 
 use std::io::{self, Read, Write};
 
+use protocol::Settings;
 use uvc::{Control, Controls, Mode, Negotiation, Range, Reply, Setup};
 
 mod image;
+mod settings;
 
 pub use image::Image;
+pub use settings::{load, save, Command};
+
+use settings::field;
 
 const fn range(min: i16, max: i16, default: i16) -> Range {
     Range { min, max, default }
@@ -37,7 +42,7 @@ pub struct Session {
     negotiation: Negotiation,
     controls: Controls,
     pending: Option<Setup>,
-    settings: Vec<(Control, i16)>,
+    settings: Settings,
 }
 
 impl Session {
@@ -47,13 +52,86 @@ impl Session {
             negotiation: Negotiation::default(),
             controls: Controls::new(&CONTROLS),
             pending: None,
-            settings: Vec::new(),
+            settings: Settings::default(),
         }
     }
 
-    /// Controls the host has changed, to apply to every new pipeline.
-    pub fn settings(&self) -> &[(Control, i16)] {
+    /// Only what was changed from the defaults.
+    pub fn settings(&self) -> &Settings {
         &self.settings
+    }
+
+    /// Every setting with the value in use.
+    pub fn effective(&self) -> Settings {
+        let mut all = self.settings.clone();
+        for (control, range) in CONTROLS {
+            if let Some(value) = field(&mut all, control) {
+                value.get_or_insert(range.default);
+            }
+        }
+        all.mirror.get_or_insert(false);
+        all.flip.get_or_insert(false);
+        all
+    }
+
+    /// What a new pipeline needs to match the settings.
+    pub fn commands(&self) -> Vec<Command> {
+        let mut settings = self.settings.clone();
+        let mut commands: Vec<Command> = CONTROLS
+            .iter()
+            .filter_map(|&(control, _)| {
+                let value = (*field(&mut settings, control)?)?;
+                Some(Command::Control(control, value))
+            })
+            .collect();
+        if settings.mirror.is_some() || settings.flip.is_some() {
+            commands.push(Command::Mirror(
+                settings.mirror.unwrap_or(false),
+                settings.flip.unwrap_or(false),
+            ));
+        }
+        commands
+    }
+
+    /// Takes the given values, clamped, and returns what to apply.
+    pub fn apply(&mut self, new: &Settings) -> Vec<Command> {
+        let mut new = new.clone();
+        let mut commands = Vec::new();
+        for (control, _) in CONTROLS {
+            let Some(&mut Some(value)) = field(&mut new, control) else {
+                continue;
+            };
+            if let Some(value) = self.controls.set(control, value) {
+                self.remember(control, value);
+                commands.push(Command::Control(control, value));
+            }
+        }
+        if new.mirror.is_some() || new.flip.is_some() {
+            self.settings.mirror = new.mirror.or(self.settings.mirror);
+            self.settings.flip = new.flip.or(self.settings.flip);
+            commands.push(Command::Mirror(
+                self.settings.mirror.unwrap_or(false),
+                self.settings.flip.unwrap_or(false),
+            ));
+        }
+        commands
+    }
+
+    pub fn restore(&mut self) -> Vec<Command> {
+        self.settings = Settings::default();
+        self.controls = Controls::new(&CONTROLS);
+        CONTROLS
+            .iter()
+            .filter(|&&(control, _)| control != Control::BacklightCompensation)
+            .map(|&(control, range)| Command::Control(control, range.default))
+            .chain([Command::Mirror(false, false)])
+            .collect()
+    }
+
+    fn remember(&mut self, control: Control, value: i16) {
+        if let Some(setting) = field(&mut self.settings, control) {
+            *setting = Some(value);
+        }
     }
 
     pub fn mode(&self) -> Mode {
@@ -74,14 +152,11 @@ impl Session {
     }
 
     /// The data stage of the last accepted request.
-    pub fn data(&mut self, received: &[u8]) -> Option<(Control, i16)> {
+    pub fn data(&mut self, received: &[u8]) -> Option<Command> {
         let setup = self.pending.take()?;
-        let changed = self.handle(&setup, Some(received)).1;
-        if let Some((control, value)) = changed {
-            self.settings.retain(|&(other, _)| other != control);
-            self.settings.push((control, value));
-        }
-        changed
+        let (control, value) = self.handle(&setup, Some(received)).1?;
+        self.remember(control, value);
+        Some(Command::Control(control, value))
     }
 
     fn handle(
@@ -133,17 +208,6 @@ pub fn read_frame(input: &mut impl Read) -> io::Result<Vec<u8>> {
     let mut frame = vec![0; length as usize];
     input.read_exact(&mut frame)?;
     Ok(frame)
-}
-
-/// A "selector value" line, as sent to the capture process.
-pub fn parse_setting(line: &str) -> Option<(Control, i16)> {
-    let (selector, value) = line.split_once(' ')?;
-    let selector: u8 = selector.parse().ok()?;
-    let control = CONTROLS
-        .iter()
-        .map(|&(control, _)| control)
-        .find(|&control| control as u8 == selector)?;
-    Some((control, value.parse().ok()?))
 }
 
 /// A frame is sent whole or not at all.

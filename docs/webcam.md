@@ -6,7 +6,10 @@ Image controls go to the sensor, also while streaming: brightness, contrast,
 saturation, hue, sharpness, power line frequency and white balance (automatic or
 2800 to 6500 K, an approximation). Backlight compensation is listed because the
 kernel advertises it, but it only accepts off: the sensor's version blackens the
-image. Settings are lost when the camera restarts.
+image. The picture can also be mirrored or flipped.
+
+Settings are written to `/data/custom/settings.json` 3 s after the last change
+and applied again on the next start. Removing the file restores the defaults.
 
 The process that owns the USB video node starts a capture child
 (`webcam capture WIDTH HEIGHT FPS`) for every stream, because the vendor

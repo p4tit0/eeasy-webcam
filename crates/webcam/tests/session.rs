@@ -53,7 +53,7 @@ fn changed_controls_are_remembered() {
         session.setup(&set);
         session.data(&[value, 0]);
     }
-    assert_eq!(session.settings(), [(uvc::Control::Brightness, 7)]);
+    assert_eq!(session.settings().brightness, Some(7));
 }
 
 #[test]

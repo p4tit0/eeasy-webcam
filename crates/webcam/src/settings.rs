@@ -1,0 +1,79 @@
+use std::fmt;
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::Path;
+
+use protocol::Settings;
+use uvc::Control;
+
+/// A change to apply to the running pipeline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    Control(Control, i16),
+    Mirror(bool, bool),
+}
+
+impl fmt::Display for Command {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::Control(control, value) => write!(formatter, "{} {value}", control as u8),
+            Self::Mirror(mirror, flip) => {
+                write!(formatter, "mirror {} {}", u8::from(mirror), u8::from(flip))
+            }
+        }
+    }
+}
+
+impl Command {
+    pub fn parse(line: &str) -> Option<Self> {
+        let mut words = line.split(' ');
+        let first = words.next()?;
+        if first == "mirror" {
+            let mirror = words.next()? == "1";
+            let flip = words.next()? == "1";
+            return Some(Self::Mirror(mirror, flip));
+        }
+        let selector: u8 = first.parse().ok()?;
+        let control = crate::CONTROLS
+            .iter()
+            .map(|&(control, _)| control)
+            .find(|&control| control as u8 == selector)?;
+        Some(Self::Control(control, words.next()?.parse().ok()?))
+    }
+}
+
+/// Backlight compensation is not a setting: it only accepts "off".
+pub fn field(settings: &mut Settings, control: Control) -> Option<&mut Option<i16>> {
+    Some(match control {
+        Control::Brightness => &mut settings.brightness,
+        Control::Contrast => &mut settings.contrast,
+        Control::Saturation => &mut settings.saturation,
+        Control::Hue => &mut settings.hue,
+        Control::Sharpness => &mut settings.sharpness,
+        Control::PowerLine => &mut settings.power_line,
+        Control::WhiteBalance => &mut settings.white_balance,
+        Control::WhiteBalanceAuto => &mut settings.white_balance_auto,
+        Control::BacklightCompensation => return None,
+    })
+}
+
+/// A missing or damaged file means the defaults.
+pub fn load(path: &Path) -> Settings {
+    fs::read(path)
+        .ok()
+        .and_then(|bytes| protocol::decode(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Replaces the file whole, so that losing power never leaves half of it.
+pub fn save(path: &Path, settings: &Settings) -> io::Result<()> {
+    let temporary = path.with_extension("tmp");
+    let mut file = File::create(&temporary)?;
+    file.write_all(&protocol::encode(settings)?)?;
+    file.sync_all()?;
+    fs::rename(temporary, path)?;
+    match path.parent() {
+        Some(directory) => File::open(directory)?.sync_all(),
+        None => Ok(()),
+    }
+}

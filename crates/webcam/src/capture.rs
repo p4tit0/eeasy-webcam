@@ -8,10 +8,10 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-use uvc::{Control, Mode};
+use uvc::Mode;
 use vendor::encoder::{is_jpeg, Encoder};
 use vendor::image::Isp;
-use webcam::{parse_setting, read_frame, write_frame, Image};
+use webcam::{read_frame, write_frame, Command as Change, Image};
 
 pub const COMMAND: &str = "capture";
 
@@ -34,15 +34,20 @@ pub fn serve(width: u32, height: u32, fps: u32) -> io::Result<()> {
     let mut encoder = Encoder::start(width, height, fps, BIT_RATE).map_err(io::Error::other)?;
     let isp = Isp::open().map_err(io::Error::other)?;
     let mut image = Image::default();
-    let settings = receive_settings();
+    let changes = receive_changes();
     loop {
         let frame = encoder.next(FRAME_TIMEOUT).map_err(io::Error::other)?;
         // Applied only once frames flow, so the pipeline start cannot undo them.
-        for (control, value) in settings.try_iter() {
-            if let Some(patch) = image.apply(control, value) {
-                if let Err(error) = isp.apply(&patch) {
-                    eprintln!("{control:?}: {error}");
-                }
+        for change in changes.try_iter() {
+            let result = match change {
+                Change::Control(control, value) => match image.apply(control, value) {
+                    Some(patch) => isp.apply(&patch),
+                    None => Ok(()),
+                },
+                Change::Mirror(mirror, flip) => encoder.mirror(mirror, flip),
+            };
+            if let Err(error) = result {
+                eprintln!("{change}: {error}");
             }
         }
         if is_jpeg(&frame) && write_frame(&mut output, &frame).is_err() {
@@ -51,20 +56,20 @@ pub fn serve(width: u32, height: u32, fps: u32) -> io::Result<()> {
     }
 }
 
-/// Settings arrive on stdin as lines of "selector value".
-fn receive_settings() -> Receiver<(Control, i16)> {
-    let (sender, settings) = mpsc::channel();
+/// Changes arrive on stdin, one per line.
+fn receive_changes() -> Receiver<Change> {
+    let (sender, changes) = mpsc::channel();
     std::thread::spawn(move || {
         for line in io::stdin().lock().lines() {
             let Ok(line) = line else { break };
-            if let Some(setting) = parse_setting(&line) {
-                if sender.send(setting).is_err() {
+            if let Some(change) = Change::parse(&line) {
+                if sender.send(change).is_err() {
                     break;
                 }
             }
         }
     });
-    settings
+    changes
 }
 
 pub struct Capture {
@@ -86,10 +91,10 @@ impl Capture {
         Ok(Self { child, frames })
     }
 
-    pub fn set(&mut self, control: Control, value: i16) {
+    pub fn set(&mut self, change: Change) {
         if let Some(input) = &mut self.child.stdin {
             // A dead child is noticed when its frames stop.
-            let _ = writeln!(input, "{} {value}", control as u8);
+            let _ = writeln!(input, "{change}");
         }
     }
 

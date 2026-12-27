@@ -18,8 +18,10 @@ mesmo nome podem ter hardware diferente.
 - Movimento pelo PC ou pelo controle remoto, com duas posições salvas.
 - Modo privacidade (vídeo preto), indicado pela luz.
 - Gestos com a mão, desligados de fábrica.
+- Zoom digital de até 4 vezes.
+- Uma linha de texto e a data e hora sobre o vídeo.
 
-Microfone, textos sobre o vídeo e zoom digital não são suportados.
+O microfone não é suportado.
 
 ## Uso
 

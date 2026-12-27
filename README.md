@@ -18,8 +18,10 @@ name may have different hardware.
 - Pan and tilt from the PC or the remote, with two saved positions.
 - Privacy mode (black video), shown by the light.
 - Hand gestures, off by default.
+- Digital zoom, up to 4 times.
+- A line of text and the date and time over the video.
 
-The microphone, text overlays and digital zoom are not supported.
+The microphone is not supported.
 
 ## Use
 

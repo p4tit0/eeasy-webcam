@@ -123,6 +123,22 @@ while a pipeline is running. Always read, change and write back.
 | Ae | 8 | power line, i32 | 0 off, 1 50 Hz, 2 60 Hz |
 | Ae | 0x28 | backlight, i32 | 1 leaves the image black |
 
+## Digital zoom (`libisp.so`)
+
+`EI_MI_IPPU_GetChnCrop(0, channel, crop)` and `EI_MI_IPPU_SetChnCrop` take eight
+words: enable, channel, left, top, width, height and the size of the channel,
+which the driver fills in. Channel 0 is the video. Coordinates are in pixels of
+the video, not of the sensor. A crop that leaves the frame stops the video.
+
+## Overlays (`libvideo.so`)
+
+`video_stream_rgn_open(stream, info)` returns a handle for
+`video_stream_rgn_update(handle, info)` and `video_stream_rgn_close(handle)`.
+`info` is twelve words: pixels, width, height, left, top, three unused, format,
+layer, kind (2 for a bitmap) and show. The size is fixed when opening. Format
+`0x10` is ARGB8888 with the alpha of each pixel, `0xff00a000` is ARGB1555 and
+`0x0f` is 24-bit without alpha.
+
 ## Detectors (`libcampan_svc.so`)
 
 ```c

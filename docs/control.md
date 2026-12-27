@@ -25,12 +25,28 @@ target/release/eeasy info
 | `tracking` | off, person or face |
 | `privacy` | on or off |
 | `gestures` | on or off, off by default |
+| `zoom` | 100 to 400, percent of the full view |
+| `text` | up to 64 characters |
+| `show-text`, `show-clock` | on or off, off by default |
 
 Values out of range are limited to the range. Changes apply while streaming and
 are saved on the camera after 3 s, so unplugging it sooner loses them.
 
 The same image controls are also available to any application through UVC.
 Some systems cache UVC values and keep showing the old one after `eeasy set`.
+
+## Zoom and captions
+
+```sh
+target/release/eeasy set zoom=200
+target/release/eeasy set text="On air" show-text=on show-clock=on
+```
+
+The zoom is digital: the camera enlarges the middle of the picture, so it loses
+detail. The text is drawn at the bottom left of the video, the date and time at
+the bottom right. The camera has no clock: the computer gives it the time
+whenever `eeasy` or the application connects, and the time is not shown after a
+restart until then.
 
 ## Pan and tilt
 
@@ -76,6 +92,8 @@ after tracking was used, the video is plain grey for that long.
 | 1, 2 | go to a saved position; hold for 2 s to save it |
 | Gear | mirror |
 | Volume - and + | brightness |
+| Magnifier - and + | zoom |
+| Microphone | text and clock on or off |
 
 The same privacy mode is `eeasy set privacy=on`.
 

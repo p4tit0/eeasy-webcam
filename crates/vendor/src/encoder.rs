@@ -178,8 +178,8 @@ impl Encoder {
     }
 
     /// The overlay must be dropped before the encoder.
-    pub fn overlay(&self, layer: u32, area: Area) -> Result<Overlay, VendorError> {
-        Overlay::open(&self._libraries[1], self.stream, layer, area)
+    pub fn overlay(&self, area: Area) -> Result<Overlay, VendorError> {
+        Overlay::open(&self._libraries[1], self.stream, area)
     }
 
     /// The next compressed frame.

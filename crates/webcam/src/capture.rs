@@ -4,6 +4,7 @@
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
+use std::path::Path;
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
@@ -16,8 +17,8 @@ use vendor::image::Isp;
 use vendor::overlay::{Area, Overlay};
 use vendor::zoom::Cropper;
 use webcam::{
-    format_time, hand, read_frame, render, select, unix_time, write_frame, zoom_rect,
-    Command as Change, Image, Target, TrackingMode,
+    decode_picture, format_time, hand, picture_file, place, read_frame, read_pictures, render,
+    select, unix_time, write_frame, zoom_rect, Command as Change, Image, Target, TrackingMode,
 };
 
 pub const COMMAND: &str = "capture";
@@ -48,6 +49,7 @@ pub fn serve(width: u32, height: u32, fps: u32) -> io::Result<()> {
     let mut gestures = false;
     // Declared after the encoder so that they are stopped before the pipeline.
     let mut captions = Captions::new(width, height);
+    let mut pictures: Vec<Overlay> = Vec::new();
     let mut detector: Option<(Detector, Receiver<Detections>)> = None;
     loop {
         let frame = encoder.next(FRAME_TIMEOUT).map_err(io::Error::other)?;
@@ -67,7 +69,12 @@ pub fn serve(width: u32, height: u32, fps: u32) -> io::Result<()> {
                 | Change::Stop
                 | Change::Pointer(_)
                 | Change::Privacy(_)
-                | Change::Step(_) => Ok(()),
+                | Change::Step(_)
+                | Change::Actions(_) => Ok(()),
+                Change::Pictures => {
+                    pictures.clear();
+                    draw_pictures(&encoder, (width, height), &mut pictures)
+                }
                 Change::Text(text) => {
                     captions.text = text;
                     Ok(())
@@ -119,6 +126,44 @@ pub fn serve(width: u32, height: u32, fps: u32) -> io::Result<()> {
             return Ok(());
         }
     }
+}
+
+const DATA: &str = "/data/custom";
+const LARGEST_PICTURE: u32 = 1920;
+
+fn draw_pictures(
+    encoder: &Encoder,
+    frame: (u32, u32),
+    overlays: &mut Vec<Overlay>,
+) -> Result<(), vendor::VendorError> {
+    let directory = Path::new(DATA);
+    for (slot, placement) in read_pictures(directory).into_iter().enumerate() {
+        let Some(placement) = placement.filter(|placement| placement.shown) else {
+            continue;
+        };
+        let picture = File::open(picture_file(directory, slot))
+            .and_then(|file| decode_picture(BufReader::new(file), LARGEST_PICTURE));
+        let placed = match picture {
+            Ok(picture) => place(&picture, placement, frame),
+            Err(error) => {
+                eprintln!("picture {slot}: {error}");
+                continue;
+            }
+        };
+        let Some(placed) = placed else {
+            continue;
+        };
+        let area = Area {
+            x: placed.x,
+            y: placed.y,
+            width: placed.bitmap.width,
+            height: placed.bitmap.height,
+        };
+        let mut overlay = encoder.overlay(area)?;
+        overlay.draw(&placed.bitmap.pixels)?;
+        overlays.push(overlay);
+    }
+    Ok(())
 }
 
 const FONT: &str = "/etc/SourceHanSansCN-Normal.ttf";
@@ -208,9 +253,7 @@ impl Captions {
             .is_none_or(|overlay| overlay.area() != area)
         {
             self.shown[slot].1 = None;
-            let overlay = encoder
-                .overlay(slot as u32, area)
-                .map_err(io::Error::other)?;
+            let overlay = encoder.overlay(area).map_err(io::Error::other)?;
             self.shown[slot].1 = Some(overlay);
         }
         if let Some(overlay) = &mut self.shown[slot].1 {

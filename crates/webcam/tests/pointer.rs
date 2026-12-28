@@ -20,7 +20,7 @@ fn places_become_pointer_commands() {
 
 #[test]
 fn unknown_positions_are_refused() {
-    let (response, commands) = ask(&Request::Recall(2));
+    let (response, commands) = ask(&Request::Recall(8));
     assert!(matches!(response, Response::Error(_)));
     assert!(commands.is_empty());
 }

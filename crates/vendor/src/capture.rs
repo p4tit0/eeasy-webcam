@@ -208,8 +208,8 @@ impl Camera {
     }
 
     /// The overlay must be dropped before the camera.
-    pub fn overlay(&self, layer: u32, area: Area) -> Result<Overlay, VendorError> {
-        Overlay::open(&self._libraries[1], self.stream, layer, area)
+    pub fn overlay(&self, area: Area) -> Result<Overlay, VendorError> {
+        Overlay::open(&self._libraries[1], self.stream, area)
     }
 
     /// First words of the next frame structure, to check the assumed layout.

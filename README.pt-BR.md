@@ -13,13 +13,14 @@ mesmo nome podem ter hardware diferente.
 
 - Webcam UVC: MJPEG em 1280x720, 1920x1080 e 2560x1440, a 25 ou 15 quadros por
   segundo. O sensor tem 4 megapixels, então não há 4K de verdade.
-- Ajustes de imagem, espelhamento e rotação, salvos na câmera.
+- Ajustes de imagem, predefinições, espelhamento e rotação, salvos na câmera.
 - Rastreamento de pessoas e rostos com os motores.
-- Movimento pelo PC ou pelo controle remoto, com duas posições salvas.
+- Movimento pelo PC ou pelo controle remoto, com duas posições salvas, e até
+  oito com nome e zoom pelo PC.
 - Modo privacidade (vídeo preto), indicado pela luz.
-- Gestos com a mão, desligados de fábrica.
+- Cinco gestos com a mão, cada um com a ação escolhida, desligados de fábrica.
 - Zoom digital de até 4 vezes.
-- Uma linha de texto e a data e hora sobre o vídeo.
+- Uma linha de texto, a data e hora e até 3 imagens sobre o vídeo.
 
 O microfone não é suportado.
 

@@ -139,6 +139,10 @@ layer, kind (2 for a bitmap) and show. The size is fixed when opening. Format
 `0x10` is ARGB8888 with the alpha of each pixel, `0xff00a000` is ARGB1555 and
 `0x0f` is 24-bit without alpha.
 
+Only layer 0 shows on the video; it takes several regions, which may overlap.
+A region shows only its first 1040 pixels or so of each row, so wider areas are
+split into columns of 960.
+
 ## Detectors (`libcampan_svc.so`)
 
 ```c
@@ -163,8 +167,8 @@ The callback runs about 5 times a second with four (pointer, count) pairs:
 
 Each entry starts with an identifier word followed by the box `x1, y1, x2, y2`
 in the detector's 1888x1062 frame. Word 9 of a hand is its gesture: 1 for the
-"OK" sign, 2 for a fist, 3 for thumbs up, 0 for an open hand, a "V" or a
-pointing finger. A fist often reads as 3.
+"OK" sign, 2 for an open palm, 3 for thumbs up, 4 for thumbs down and 9 for an
+"L" of thumb and index; 0 for a fist, a "V", a pointing finger and the others.
 
 ## Motors (`/dev/ptz`)
 

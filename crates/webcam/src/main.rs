@@ -11,9 +11,10 @@ use std::process::ExitCode;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use protocol::{Settings, DEFAULT_STEP};
+use protocol::{Settings, DEFAULT_ACTIONS, DEFAULT_STEP};
 use webcam::{
-    blank_jpeg, load, response, save, Action, Command, Gestures, Session, Target, Tracker,
+    blank_jpeg, gesture_action, load, response, save, Action, Command, Gestures, Library, Session,
+    Target, Tracker,
 };
 
 use capture::Capture;
@@ -24,7 +25,7 @@ use led::Led;
 use motor::Motor;
 
 const SETTINGS: &str = "/data/custom/settings.json";
-const PRESETS: &str = "/data/custom/presets.json";
+const DATA: &str = "/data/custom";
 // A slider sends many values; only the last one is worth writing to flash.
 const SETTLE: Duration = Duration::from_secs(3);
 const FILLER_INTERVAL: Duration = Duration::from_millis(40);
@@ -64,22 +65,15 @@ struct Pointing {
     motor: Option<Motor>,
     homing: Option<JoinHandle<io::Result<Motor>>>,
     tracker: Tracker,
-    /// Positions saved with the remote.
-    presets: [Option<(i32, i32)>; 2],
 }
 
 impl Pointing {
     fn open() -> Self {
-        let presets = std::fs::read(PRESETS)
-            .ok()
-            .and_then(|bytes| protocol::decode(&bytes).ok())
-            .unwrap_or_default();
         Self {
             motor: None,
             // Homing takes long enough for USB requests to time out.
             homing: Some(std::thread::spawn(|| Motor::open()?.home())),
             tracker: Tracker::new((0, 0)),
-            presets,
         }
     }
 
@@ -91,21 +85,6 @@ impl Pointing {
             Some(Ok(Ok(motor))) => self.motor = Some(motor),
             Some(Ok(Err(error))) => println!("motors: {error}"),
             _ => println!("motors: homing failed"),
-        }
-    }
-
-    fn save_preset(&mut self, preset: usize) {
-        let Some(position) = self.position() else {
-            return;
-        };
-        self.presets[preset] = Some(position);
-        let temporary = format!("{PRESETS}.tmp");
-        let result = protocol::encode(&self.presets)
-            .map_err(io::Error::from)
-            .and_then(|bytes| std::fs::write(&temporary, bytes))
-            .and_then(|()| std::fs::rename(&temporary, PRESETS));
-        if let Err(error) = result {
-            println!("presets not saved: {error}");
         }
     }
 
@@ -136,12 +115,6 @@ impl Pointing {
                 }
             }
             Action::Centre => self.go_to((0, 0)),
-            Action::Recall(preset) => {
-                if let Some(target) = self.presets[preset] {
-                    self.go_to(target);
-                }
-            }
-            Action::Save(preset) => self.save_preset(preset),
             _ => {}
         }
     }
@@ -167,7 +140,6 @@ impl Pointing {
                 Some(Ok(position)) if mode != 0 => self.tracker = Tracker::new(position),
                 _ => self.run(0, 0),
             },
-            Command::Pointer(action) => self.remote(action),
             Command::Privacy(true) => self.run(0, 0),
             _ => {}
         }
@@ -195,6 +167,30 @@ impl Retiring {
 
     fn done(&self) -> bool {
         self.0.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+}
+
+/// Positions keep the zoom; returns the setting to change to go back to one.
+fn position(action: Action, pointing: &mut Pointing, session: &mut Session) -> Option<Settings> {
+    match action {
+        Action::Save(number) => {
+            let zoom = session.effective().zoom?;
+            let at = pointing.position()?;
+            if let Err(error) = session.library.save_position(number, at, zoom) {
+                println!("position not saved: {error}");
+            }
+            None
+        }
+        Action::Recall(number) => {
+            let saved = session.library.position(number)?;
+            let (at, zoom) = ((saved.pan, saved.tilt), saved.zoom);
+            pointing.go_to(at);
+            Some(Settings {
+                zoom: Some(zoom),
+                ..Settings::default()
+            })
+        }
+        _ => None,
     }
 }
 
@@ -295,6 +291,7 @@ fn run(control: &str, ready_file: &str, node_file: &str) -> io::Result<()> {
     std::fs::write(ready_file, "")?;
     let mut gadget = Gadget::open(&video_node(node_file)?)?;
     let mut session = Session::new();
+    session.library = Library::open(Path::new(DATA));
     session.apply(&load(Path::new(SETTINGS)));
     let mut saver = Saver::default();
     let mut pointing = Pointing::open();
@@ -324,24 +321,35 @@ fn run(control: &str, ready_file: &str, node_file: &str) -> io::Result<()> {
         }
         if let Some(running) = &mut capture {
             let codes = running.take_gestures();
-            actions.extend(codes.into_iter().filter_map(|code| gestures.seen(code)));
+            let chosen = session.effective().actions.unwrap_or(DEFAULT_ACTIONS);
+            actions.extend(codes.into_iter().filter_map(|code| {
+                let gesture = gestures.seen(code)?;
+                gesture_action(chosen[gesture])
+            }));
         }
+        // Movements asked for by the computer go the same way as the remote's.
+        changes.retain(|change| match change {
+            Command::Pointer(action) => {
+                actions.push(*action);
+                false
+            }
+            _ => true,
+        });
         for action in actions {
             if let Action::Step(pan, tilt) = action {
                 let step = session.effective().step.unwrap_or(DEFAULT_STEP);
                 pointing.command(&Command::Move(pan * step, tilt * (step / 2)));
             }
             pointing.remote(action);
-            if let Some(change) = pressed(action, &session) {
+            let change =
+                pressed(action, &session).or_else(|| position(action, &mut pointing, &mut session));
+            if let Some(change) = change {
                 changes.extend(session.apply(&change));
             }
         }
         for change in changes {
             pointing.command(&change);
-            if !matches!(
-                change,
-                Command::Move(..) | Command::Stop | Command::Pointer(_)
-            ) {
+            if !matches!(change, Command::Move(..) | Command::Stop) {
                 saver.changed();
                 if let Some(running) = &mut capture {
                     running.set(&change);

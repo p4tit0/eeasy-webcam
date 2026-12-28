@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use vendor::capture::Camera;
 use vendor::encoder::{is_jpeg, Encoder};
+use vendor::overlay::Area;
 
 const LIBRARIES: [&str; 4] = ["libisp.so", "libvideo.so", "libomx.so", "libcampan.so"];
 const TIMEOUT: Duration = Duration::from_secs(3);
@@ -65,12 +66,67 @@ fn jpeg() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Draws white rectangles, kept open together, and tells how white each place
+/// of the video is after every one. Cases are `width,height,x,y`.
+fn overlay() -> Result<(), Box<dyn std::error::Error>> {
+    let mut encoder = Encoder::start(1920, 1080, 25, 60_000_000)?;
+    let mut cases = Vec::new();
+    for case in std::env::args().skip(2) {
+        let words: Vec<u32> = case
+            .split(',')
+            .filter_map(|word| word.parse().ok())
+            .collect();
+        let [width, height, x, y] = words[..] else {
+            return Err("expected width,height,x,y".into());
+        };
+        cases.push((width, height, x, y));
+    }
+    // Numbers only: the frames are never kept.
+    let report = |encoder: &mut Encoder, label: String| -> Result<(), Box<dyn std::error::Error>> {
+        for _ in 0..15 {
+            encoder.next(TIMEOUT)?;
+        }
+        let frame = encoder.next(TIMEOUT)?;
+        let mut decoder = jpeg_decoder::Decoder::new(frame.as_slice());
+        let pixels = decoder.decode()?;
+        let shares: Vec<String> = cases
+            .iter()
+            .map(|&(width, height, x, y)| {
+                let white = (y..y + height)
+                    .flat_map(|row| (x..x + width).map(move |column| (row * 1920 + column) * 3))
+                    .filter(|&at| pixels[at as usize..][..3].iter().all(|&value| value >= 225))
+                    .count();
+                format!("{}", white * 100 / (width * height) as usize)
+            })
+            .collect();
+        println!("{label}: {}", shares.join(" "));
+        Ok(())
+    };
+    report(&mut encoder, "plain".to_string())?;
+    let mut overlays = Vec::new();
+    for (index, &(width, height, x, y)) in cases.iter().enumerate() {
+        let area = Area {
+            x,
+            y,
+            width,
+            height,
+        };
+        let mut overlay = encoder.overlay(area)?;
+        overlay.draw(&vec![u32::MAX; (width * height) as usize])?;
+        overlays.push(overlay);
+        report(&mut encoder, format!("{} opened", index + 1))?;
+    }
+    drop(overlays);
+    Ok(())
+}
+
 fn main() {
     let result = match std::env::args().nth(1).as_deref() {
         None => libraries().map_err(Into::into),
         Some("header") => header().map_err(Into::into),
         Some("frame") => frame(),
         Some("jpeg") => jpeg(),
+        Some("overlay") => overlay(),
         Some(other) => Err(format!("unknown command {other}").into()),
     };
     if let Err(error) = result {

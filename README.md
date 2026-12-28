@@ -13,13 +13,14 @@ name may have different hardware.
 
 - UVC webcam: MJPEG at 1280x720, 1920x1080 and 2560x1440, 25 or 15 fps. The
   sensor has 4 megapixels, so there is no real 4K.
-- Image settings, mirror and flip, saved on the camera.
+- Image settings, presets, mirror and flip, saved on the camera.
 - Person and face tracking with the motors.
-- Pan and tilt from the PC or the remote, with two saved positions.
+- Pan and tilt from the PC or the remote, with two saved positions, and up to
+  eight named ones, with zoom, from the PC.
 - Privacy mode (black video), shown by the light.
-- Hand gestures, off by default.
+- Five hand gestures with a chosen action each, off by default.
 - Digital zoom, up to 4 times.
-- A line of text and the date and time over the video.
+- A line of text, the date and time and up to 3 pictures over the video.
 
 The microphone is not supported.
 

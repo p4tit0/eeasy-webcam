@@ -5,7 +5,7 @@ use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
 use std::path::Path;
 
-use protocol::{MAX_MESSAGE, RECEIVE, SEND};
+use protocol::{CHUNK, DATA, MAX_MESSAGE, RECEIVE, SEND};
 use webcam::{functionfs, Command, Session};
 
 const EVENT_SIZE: usize = 12;
@@ -44,6 +44,7 @@ impl ControlInterface {
             return Ok(Vec::new());
         }
         let (request_type, request) = (event[0], event[1]);
+        let value = u16::from_le_bytes([event[2], event[3]]);
         let length = usize::from(u16::from_le_bytes([event[6], event[7]]));
         match (request_type, request) {
             (VENDOR_OUT, SEND) if (1..=MAX_MESSAGE).contains(&length) => {
@@ -52,6 +53,11 @@ impl ControlInterface {
                 let (response, commands) = session.request(&data[..received]);
                 self.response = response;
                 return Ok(commands);
+            }
+            (VENDOR_OUT, DATA) if (1..=CHUNK).contains(&length) => {
+                let mut data = vec![0; length];
+                let received = self.endpoint.read(&mut data)?;
+                session.library.receive(value.into(), &data[..received]);
             }
             (VENDOR_IN, RECEIVE) => {
                 let count = self.response.len().min(length);

@@ -11,10 +11,30 @@ The camera is moved with the on-screen stick, the arrow buttons or the keyboard:
 | --- | --- |
 | Arrows | tap: one step; hold: move |
 | Home | face the front |
-| 1, 2 | go to a saved position |
+| 1, 2 | go to the first two saved positions |
 | + and - | zoom |
 
-The interface is in Portuguese.
+The interface is in Portuguese or English, following the system; the Settings
+page overrides it.
+
+## What is kept on the camera
+
+Up to 8 positions, each with a name and the zoom (the remote reaches the first
+two), up to 6 named image presets, the action of each gesture and the overlays.
+They work from any computer.
+
+## Overlays
+
+Up to 3 PNG, JPG, WebP or SVG pictures, drawn by the camera over the video, so
+they show in every application. Choose a file, place it by dragging over the
+16:9 frame, pick the anchor point and the width. It can be cropped, rotated,
+mirrored and have its brightness, contrast, saturation, hue, sharpness and
+temperature changed. Once on the video, changes are sent when a control is let
+go. The original and the adjustments stay on the computer that sent it
+(`~/.config/eeasy/pictures` or `%APPDATA%\eeasy\pictures`); other computers can
+move, hide and remove the picture, not edit it.
+
+On Linux, the Settings page can add the program to the application menu.
 
 ## Updates
 
@@ -27,7 +47,7 @@ A release has the tag `vX.Y.Z` and, for each system, the program and its
 signature made with the tag as trusted comment:
 
 ```sh
-rsign sign -s release.key -t v0.2.0 -x eeasy-app-linux-x86_64.minisig eeasy-app-linux-x86_64
+rsign sign -s release.key -t v0.3.0 -x eeasy-app-linux-x86_64.minisig eeasy-app-linux-x86_64
 ```
 
 ## Linux

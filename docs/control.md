@@ -56,7 +56,7 @@ target/release/eeasy move 300 0     # right
 target/release/eeasy move 0 -100    # down
 target/release/eeasy stop
 target/release/eeasy centre     # face the front
-target/release/eeasy save 1     # remember this position (1 or 2)
+target/release/eeasy save 1     # remember this position and zoom (1 to 8)
 target/release/eeasy goto 1
 ```
 
@@ -96,6 +96,8 @@ after tracking was used, the video is plain grey for that long.
 | Magnifier - and + | zoom |
 | Microphone | text and clock on or off |
 
+The remote reaches positions 1 and 2; the others are for the computer.
+
 The same privacy mode is `eeasy set privacy=on`.
 
 The light cannot be turned off: it is blue while the computer receives the
@@ -106,10 +108,16 @@ picture and red otherwise, including in privacy mode.
 After `eeasy set gestures=on`, while video is being captured, hold one of these
 in view for about 2 s, and hide the hand before the next one:
 
-| Gesture | Action |
+| Gesture | Default action |
 | --- | --- |
 | "OK" sign | face tracking on or off |
 | Thumbs up | privacy on or off |
+| Open palm | none |
+| Thumbs down | none |
+| "L" of thumb and index | none |
+
+The application chooses the action of each one: tracking, privacy, centre,
+position 1 or 2, zoom in or out, text on or off, or nothing.
 
 ## Permissions
 
@@ -127,7 +135,8 @@ by itself. Windows has not been tested yet.
 
 A request is a vendor control transfer to the interface: request 1 (out) carries
 a JSON `Request`, request 2 (in) returns the JSON `Response`, both at most
-1024 bytes. The types are in `crates/protocol`.
+2048 bytes. Request 3 (out) carries a picture in parts of 4096 bytes, numbered
+in the value field. The types are in `crates/protocol`.
 
 On the camera the interface is a FunctionFS function without endpoints. The
 program describes it before `gadget.sh` binds the gadget, which happens only

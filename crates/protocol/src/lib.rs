@@ -10,7 +10,21 @@ pub const INTERFACE_SUBCLASS: u8 = 0x42;
 pub const SEND: u8 = 1;
 /// Vendor request that reads the `Response` to the last `Request`.
 pub const RECEIVE: u8 = 2;
-pub const MAX_MESSAGE: usize = 1024;
+/// Vendor request that carries part of a picture being uploaded, numbered from 0
+/// in the value field. All parts but the last have `CHUNK` bytes.
+pub const DATA: u8 = 3;
+pub const CHUNK: usize = 4096;
+pub const MAX_MESSAGE: usize = 2048;
+/// The camera has little room to keep pictures.
+pub const MAX_PICTURE: usize = 2 << 20;
+/// Pictures that can be drawn over the video.
+pub const PICTURES: u8 = 3;
+/// Saved positions; the remote reaches the first `PRESETS`.
+pub const POSITIONS: u8 = 8;
+/// Saved image adjustments.
+pub const LOOKS: usize = 6;
+/// Characters of the name of a position or of a look.
+pub const MAX_NAME: usize = 24;
 
 /// Lowest and highest value of each numeric setting, on the sensor's own scales.
 pub mod range {
@@ -59,6 +73,60 @@ pub struct Settings {
     pub show_text: Option<bool>,
     pub show_clock: Option<bool>,
     pub step: Option<i16>,
+    /// The action of each gesture, in the order of `GESTURES`.
+    pub actions: Option<[u8; GESTURES.len()]>,
+}
+
+/// The codes of the detector: "OK", open palm, thumb up, thumb down and "L".
+pub const GESTURES: [u32; 5] = [1, 2, 3, 4, 9];
+
+/// What a gesture can do.
+pub mod action {
+    pub const NONE: u8 = 0;
+    pub const TRACKING: u8 = 1;
+    pub const PRIVACY: u8 = 2;
+    pub const CENTRE: u8 = 3;
+    pub const FIRST_POSITION: u8 = 4;
+    pub const SECOND_POSITION: u8 = 5;
+    pub const ZOOM_IN: u8 = 6;
+    pub const ZOOM_OUT: u8 = 7;
+    pub const CAPTIONS: u8 = 8;
+    pub const LAST: u8 = CAPTIONS;
+}
+
+pub const DEFAULT_ACTIONS: [u8; GESTURES.len()] = [action::TRACKING, 0, action::PRIVACY, 0, 0];
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Position {
+    /// Empty until one is given.
+    pub name: String,
+    pub pan: i32,
+    pub tilt: i32,
+    pub zoom: i16,
+}
+
+/// Where a picture goes on the video. Lengths are in thousandths of the video.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Placement {
+    pub x: u16,
+    pub y: u16,
+    /// The point of the picture put at `x`, `y`: 0 to 8, row by row from the top left.
+    pub anchor: u8,
+    /// Of the video's width; the height keeps the shape of the picture.
+    pub width: u16,
+    pub shown: bool,
+}
+
+impl Default for Placement {
+    fn default() -> Self {
+        Self {
+            x: 500,
+            y: 500,
+            anchor: 4,
+            width: 250,
+            shown: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,16 +146,39 @@ pub enum Request {
     /// Goes to a saved position, counted from 0.
     Recall(u8),
     Save(u8),
+    Positions,
+    Rename(u8, String),
+    Delete(u8),
+    Looks,
+    /// Keeps the current image adjustments under a name.
+    SaveLook(String),
+    ApplyLook(u8),
+    DeleteLook(u8),
+    Pictures,
+    /// Keeps the PNG uploaded with `DATA` as the picture of a slot.
+    StorePicture {
+        slot: u8,
+        length: u32,
+        placement: Placement,
+    },
+    Place(u8, Placement),
+    RemovePicture(u8),
     /// Seconds since 1970 of the local time; the camera has no clock of its own.
     Clock(i64),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Response {
-    Info { version: String },
+    Info {
+        version: String,
+    },
     Settings(Settings),
     Done,
     Error(String),
+    /// By number, with gaps.
+    Positions(Vec<Option<Position>>),
+    Looks(Vec<String>),
+    Pictures(Vec<Option<Placement>>),
 }
 
 pub fn encode<T: Serialize>(message: &T) -> Result<Vec<u8>, serde_json::Error> {
@@ -134,8 +225,17 @@ mod tests {
             show_text: Some(false),
             show_clock: Some(false),
             step: Some(i16::MIN),
+            actions: Some([255; GESTURES.len()]),
         };
         assert!(encode(&Request::Set(full.clone())).unwrap().len() <= MAX_MESSAGE);
         assert!(encode(&Response::Settings(full)).unwrap().len() <= MAX_MESSAGE);
+        let position = Position {
+            name: "\u{1f600}".repeat(MAX_NAME),
+            pan: i32::MIN,
+            tilt: i32::MIN,
+            zoom: i16::MIN,
+        };
+        let positions = Response::Positions(vec![Some(position); POSITIONS.into()]);
+        assert!(encode(&positions).unwrap().len() <= MAX_MESSAGE);
     }
 }

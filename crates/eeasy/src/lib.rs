@@ -5,8 +5,8 @@ use std::time::Duration;
 use nusb::transfer::{ControlIn, ControlOut, ControlType, Recipient};
 use nusb::{Interface, MaybeFuture};
 use protocol::{
-    Request, Response, Settings, INTERFACE_CLASS, INTERFACE_SUBCLASS, MAX_MESSAGE, PRODUCT_ID,
-    RECEIVE, SEND, VENDOR_ID,
+    Request, Response, Settings, CHUNK, DATA, INTERFACE_CLASS, INTERFACE_SUBCLASS, MAX_MESSAGE,
+    PRODUCT_ID, RECEIVE, SEND, VENDOR_ID,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -62,6 +62,27 @@ impl Camera {
         // The camera has no clock; an older program just answers with an error.
         camera.request(&Request::Clock(local_time()))?;
         Ok(camera)
+    }
+
+    /// Sends the bytes of a picture; a `Request::StorePicture` then keeps them.
+    pub fn upload(&self, data: &[u8]) -> Result<(), Error> {
+        let index = u16::from(self.interface.interface_number());
+        for (part, chunk) in data.chunks(CHUNK).enumerate() {
+            self.interface
+                .control_out(
+                    ControlOut {
+                        control_type: ControlType::Vendor,
+                        recipient: Recipient::Interface,
+                        request: DATA,
+                        value: part as u16,
+                        index,
+                        data: chunk,
+                    },
+                    TIMEOUT,
+                )
+                .wait()?;
+        }
+        Ok(())
     }
 
     pub fn request(&self, request: &Request) -> Result<Response, Error> {

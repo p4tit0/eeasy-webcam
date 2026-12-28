@@ -1,7 +1,7 @@
 use std::process::ExitCode;
 
 use eeasy::{describe, parse, Camera, Error, NAMES};
-use protocol::{Request, Response, PRESETS};
+use protocol::{Request, Response, POSITIONS};
 
 fn usage() -> String {
     format!(
@@ -13,8 +13,8 @@ fn usage() -> String {
 /// Positions are numbered from 1, as on the remote.
 fn preset(position: &str) -> Result<u8, Error> {
     match position.parse() {
-        Ok(number @ 1..=PRESETS) => Ok(number - 1),
-        _ => Err(format!("positions are numbered 1 to {PRESETS}").into()),
+        Ok(number @ 1..=POSITIONS) => Ok(number - 1),
+        _ => Err(format!("positions are numbered 1 to {POSITIONS}").into()),
     }
 }
 
@@ -44,6 +44,9 @@ fn run() -> Result<(), Error> {
         Response::Info { version } => println!("camera program {version}"),
         Response::Settings(settings) => print!("{}", describe(&settings)),
         Response::Done => {}
+        Response::Positions(positions) => println!("{positions:?}"),
+        Response::Looks(looks) => println!("{looks:?}"),
+        Response::Pictures(pictures) => println!("{pictures:?}"),
         Response::Error(error) => return Err(error.into()),
     }
     Ok(())

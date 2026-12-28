@@ -5,12 +5,16 @@ use std::{env, fs, io};
 
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::Language;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     /// The side menu shows names besides the icons.
     pub wide: bool,
     pub auto_update: bool,
+    /// None follows the system.
+    pub language: Option<Language>,
 }
 
 impl Default for Config {
@@ -18,11 +22,13 @@ impl Default for Config {
         Self {
             wide: true,
             auto_update: true,
+            language: None,
         }
     }
 }
 
-fn path() -> Option<PathBuf> {
+/// Where the application keeps its files.
+pub fn directory() -> Option<PathBuf> {
     let base = if cfg!(windows) {
         PathBuf::from(env::var_os("APPDATA")?)
     } else {
@@ -31,7 +37,11 @@ fn path() -> Option<PathBuf> {
             None => PathBuf::from(env::var_os("HOME")?).join(".config"),
         }
     };
-    Some(base.join("eeasy").join("app.json"))
+    Some(base.join("eeasy"))
+}
+
+fn path() -> Option<PathBuf> {
+    Some(directory()?.join("app.json"))
 }
 
 impl Config {

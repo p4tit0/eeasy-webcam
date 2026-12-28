@@ -29,6 +29,10 @@ pub enum Command {
     Clock(i64),
     /// Only kept, for the arrows of the remote.
     Step(i16),
+    /// Only kept, for the gestures.
+    Actions([u8; 5]),
+    /// The pictures or their places changed.
+    Pictures,
 }
 
 impl fmt::Display for Command {
@@ -37,6 +41,13 @@ impl fmt::Display for Command {
             Self::Text(ref text) => write!(formatter, "text {text}"),
             Self::ShowText(on) => write!(formatter, "show-text {}", u8::from(on)),
             Self::ShowClock(on) => write!(formatter, "show-clock {}", u8::from(on)),
+            Self::Actions(actions) => {
+                formatter.write_str("actions")?;
+                actions
+                    .iter()
+                    .try_for_each(|action| write!(formatter, " {action}"))
+            }
+            Self::Pictures => formatter.write_str("pictures"),
             Self::Step(steps) => write!(formatter, "step {steps}"),
             Self::Clock(offset) => write!(formatter, "clock {offset}"),
             Self::Control(control, value) => write!(formatter, "{} {value}", control as u8),
@@ -81,6 +92,13 @@ impl Command {
         }
         if first == "show-clock" {
             return Some(Self::ShowClock(words.next()? == "1"));
+        }
+        if first == "pictures" {
+            return Some(Self::Pictures);
+        }
+        if first == "actions" {
+            let actions: Vec<u8> = words.map(|word| word.parse().ok()).collect::<Option<_>>()?;
+            return Some(Self::Actions(actions.try_into().ok()?));
         }
         if first == "step" {
             return Some(Self::Step(words.next()?.parse().ok()?));

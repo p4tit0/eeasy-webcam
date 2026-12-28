@@ -2,6 +2,8 @@
 
 use std::collections::VecDeque;
 
+use protocol::{action, GESTURES};
+
 use crate::Action;
 
 // The detector misses a held gesture in up to half of its readings.
@@ -16,7 +18,8 @@ pub struct Gestures {
 }
 
 impl Gestures {
-    pub fn seen(&mut self, code: u32) -> Option<Action> {
+    /// The position in `GESTURES` of a gesture that has just been made.
+    pub fn seen(&mut self, code: u32) -> Option<usize> {
         if self.recent.len() == WINDOW {
             self.recent.pop_front();
         }
@@ -25,17 +28,27 @@ impl Gestures {
             self.done = self.recent.len() < WINDOW || self.recent.iter().any(|&code| code != 0);
             return None;
         }
-        // "OK" sign and thumbs up. A fist (2) is left out: it often reads as thumbs up.
-        let action = match code {
-            1 => Action::ToggleTracking,
-            3 => Action::Privacy,
-            _ => return None,
-        };
+        let gesture = GESTURES.iter().position(|&known| known == code)?;
         if self.recent.iter().filter(|&&seen| seen == code).count() < NEEDED {
             return None;
         }
         self.done = true;
         self.recent.clear();
-        Some(action)
+        Some(gesture)
     }
+}
+
+/// What a gesture set to `chosen` does.
+pub fn gesture_action(chosen: u8) -> Option<Action> {
+    Some(match chosen {
+        action::TRACKING => Action::ToggleTracking,
+        action::PRIVACY => Action::Privacy,
+        action::CENTRE => Action::Centre,
+        action::FIRST_POSITION => Action::Recall(0),
+        action::SECOND_POSITION => Action::Recall(1),
+        action::ZOOM_IN => Action::Zoom(50),
+        action::ZOOM_OUT => Action::Zoom(-50),
+        action::CAPTIONS => Action::Text,
+        _ => return None,
+    })
 }

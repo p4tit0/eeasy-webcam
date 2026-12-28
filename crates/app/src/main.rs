@@ -1,41 +1,47 @@
 // No console window behind the application on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod menu;
+mod pages;
 mod theme;
 mod widgets;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use eeasy_app::config::Config;
+use eeasy_app::i18n::Language;
 use eeasy_app::movement::{Arrows, Driver, TICK};
-use eeasy_app::{start, update, Link, Update};
+use eeasy_app::{start, update, Job, Link, Update};
 use eframe::egui::{self, Key};
-use protocol::{range, Request, Settings, DEFAULT_STEP, MAX_TEXT, PRESETS};
+use protocol::{range, Position, Request, Settings, DEFAULT_STEP, POSITIONS};
 
-use theme::{AMBER, GREEN, INK, RED};
-use widgets::{card, icon_button, nav, Icon};
+use theme::{AMBER, GREEN, RED};
+use widgets::{nav, Icon};
 
-const TRACKING: [&str; 3] = ["Desligado", "Pessoa", "Rosto"];
-const POWER_LINE: [&str; 3] = ["Desligado", "50 Hz", "60 Hz"];
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+const ID: &str = "eeasy";
+const ICON: &[u8] = include_bytes!("../assets/eeasy.png");
+const NOTICE: Duration = Duration::from_secs(6);
+const FADE: f32 = 0.2;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Camera,
     Image,
+    Pictures,
     Captions,
     Behaviour,
     Settings,
 }
 
-const PAGES: [(Page, Icon, &str); 5] = [
-    (Page::Camera, Icon::Camera, "Câmera"),
-    (Page::Image, Icon::Image, "Imagem"),
-    (Page::Captions, Icon::Text, "Textos"),
-    (Page::Behaviour, Icon::Behaviour, "Automação"),
-    (Page::Settings, Icon::Settings, "Ajustes"),
+const PAGES: [(Page, Icon, &str, &str); 6] = [
+    (Page::Camera, Icon::Camera, "Câmera", "Camera"),
+    (Page::Image, Icon::Image, "Imagem", "Image"),
+    (Page::Pictures, Icon::Pictures, "Sobreposições", "Overlays"),
+    (Page::Captions, Icon::Text, "Textos", "Text"),
+    (Page::Behaviour, Icon::Behaviour, "Automação", "Automation"),
+    (Page::Settings, Icon::Settings, "Ajustes", "Settings"),
 ];
 
 enum Updating {
@@ -49,8 +55,18 @@ enum Updating {
 struct App {
     link: Link,
     settings: Settings,
+    positions: Vec<Option<Position>>,
+    /// The names as being typed.
+    names: [String; POSITIONS as usize],
+    looks: Vec<String>,
+    look_name: String,
+    pictures: pages::pictures::Pictures,
+    connected: bool,
     status: Option<String>,
+    notice: Option<(String, Instant)>,
     page: Page,
+    page_opened: Instant,
+    language: Language,
     config: Config,
     driver: Driver,
     arrows: Arrows,
@@ -66,12 +82,22 @@ impl App {
     fn new(context: &egui::Context) -> Self {
         theme::apply(context);
         let repaint = context.clone();
+        let config = Config::load();
         let mut app = Self {
             link: start(move || repaint.request_repaint()),
             settings: Settings::default(),
-            status: Some("Procurando a câmera".to_string()),
+            positions: Vec::new(),
+            names: Default::default(),
+            looks: Vec::new(),
+            look_name: String::new(),
+            pictures: Default::default(),
+            connected: false,
+            status: None,
+            notice: None,
             page: Page::Camera,
-            config: Config::load(),
+            page_opened: Instant::now(),
+            language: config.language.unwrap_or_else(Language::system),
+            config,
             driver: Driver::default(),
             arrows: Arrows::default(),
             stick: (0.0, 0.0),
@@ -85,9 +111,13 @@ impl App {
         app
     }
 
+    fn tr<'a>(&self, portuguese: &'a str, english: &'a str) -> &'a str {
+        self.language.pick(portuguese, english)
+    }
+
     fn send(&self, request: Request) {
         // The thread only stops when the window closes.
-        let _ = self.link.requests.send(request);
+        let _ = self.link.requests.send(Job::Request(request));
     }
 
     fn set(&self, change: impl FnOnce(&mut Settings)) {
@@ -100,6 +130,10 @@ impl App {
         if let Err(error) = self.config.save() {
             eprintln!("configuration not saved: {error}");
         }
+    }
+
+    fn warn(&mut self, message: String) {
+        self.notice = Some((message, Instant::now()));
     }
 
     fn check_update(&mut self, context: &egui::Context) {
@@ -115,20 +149,35 @@ impl App {
         self.updating = Updating::Checking(result);
     }
 
-    fn receive(&mut self, busy: bool) {
-        for update in self.link.updates.try_iter() {
+    fn receive(&mut self, context: &egui::Context) {
+        let busy = context.egui_is_using_pointer() || context.egui_wants_keyboard_input();
+        let updates: Vec<Update> = self.link.updates.try_iter().collect();
+        for update in updates {
+            if !matches!(update, Update::Failed(_)) {
+                self.connected = true;
+                self.status = None;
+            }
             match update {
-                Update::Settings(mut settings) => {
-                    self.status = None;
-                    // A value read before the last change must not undo what is
-                    // being dragged or typed.
-                    if busy {
-                        continue;
+                // A value read before the last change must not undo what is
+                // being dragged or typed.
+                Update::Settings(settings) if !busy => self.settings = settings,
+                Update::Positions(positions) => {
+                    for (number, name) in self.names.iter_mut().enumerate() {
+                        let saved = positions.get(number).and_then(Option::as_ref);
+                        if !busy {
+                            *name = saved.map_or_else(String::new, |saved| saved.name.clone());
+                        }
                     }
-                    std::mem::swap(&mut self.settings, &mut settings);
+                    self.positions = positions;
                 }
-                Update::Connected => self.status = None,
-                Update::Failed(error) => self.status = Some(error),
+                Update::Looks(looks) => self.looks = looks,
+                Update::Pictures(pictures) => self.pictures.receive(context, &pictures, busy),
+                Update::Settings(_) | Update::Connected => {}
+                Update::Refused(error) => self.warn(error),
+                Update::Failed(error) => {
+                    self.connected = false;
+                    self.status = Some(error);
+                }
             }
         }
         if let Updating::Checking(result) = &self.updating {
@@ -177,8 +226,8 @@ impl App {
         if centre {
             self.send(Request::Centre);
         }
-        if let Some(preset) = recall {
-            self.send(Request::Recall(preset as u8));
+        if let Some(number) = recall {
+            self.send(Request::Recall(number as u8));
         }
         if zoom != 0 {
             let (min, max) = range::ZOOM;
@@ -202,284 +251,6 @@ impl App {
         }
     }
 
-    fn slider(
-        &mut self,
-        ui: &mut egui::Ui,
-        label: &str,
-        (min, max): (i16, i16),
-        field: fn(&mut Settings) -> &mut Option<i16>,
-    ) {
-        ui.label(label);
-        let mut value = field(&mut self.settings).unwrap_or(min);
-        if ui.add(egui::Slider::new(&mut value, min..=max)).changed() {
-            *field(&mut self.settings) = Some(value);
-            self.set(|settings| *field(settings) = Some(value));
-        }
-        ui.end_row();
-    }
-
-    fn switch(
-        &mut self,
-        ui: &mut egui::Ui,
-        label: &str,
-        field: fn(&mut Settings) -> &mut Option<bool>,
-    ) {
-        let mut on = field(&mut self.settings).unwrap_or(false);
-        if widgets::switch(ui, &mut on, label).changed() {
-            *field(&mut self.settings) = Some(on);
-            self.set(|settings| *field(settings) = Some(on));
-        }
-    }
-
-    fn choice(
-        &mut self,
-        ui: &mut egui::Ui,
-        names: [&str; 3],
-        field: fn(&mut Settings) -> &mut Option<i16>,
-    ) {
-        let current = field(&mut self.settings).unwrap_or(0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            for (value, name) in (0..).zip(names) {
-                let mut text = egui::RichText::new(name);
-                if current == value {
-                    text = text.color(INK);
-                }
-                if ui.selectable_label(current == value, text).clicked() {
-                    *field(&mut self.settings) = Some(value);
-                    self.set(|settings| *field(settings) = Some(value));
-                }
-            }
-        });
-    }
-
-    fn camera(&mut self, ui: &mut egui::Ui) {
-        card(ui, "Movimento", |ui| {
-            ui.horizontal(|ui| {
-                self.stick = widgets::stick(ui, self.keys);
-                ui.add_space(24.0);
-                self.arrows_pad(ui);
-            });
-            ui.small(
-                "Teclado: setas movem, Home volta à frente, 1 e 2 vão às posições, + e - dão zoom.",
-            );
-            self.settings.step.get_or_insert(DEFAULT_STEP);
-            egui::Grid::new("step").num_columns(2).show(ui, |ui| {
-                self.slider(ui, "Passo por toque", range::STEP, |s| &mut s.step);
-            });
-        });
-        card(ui, "Posições salvas", |ui| {
-            for preset in 0..PRESETS {
-                ui.horizontal(|ui| {
-                    ui.label(format!("Posição {}", preset + 1));
-                    if ui.button("Ir").clicked() {
-                        self.send(Request::Recall(preset));
-                    }
-                    if ui.button("Salvar aqui").clicked() {
-                        self.send(Request::Save(preset));
-                    }
-                });
-            }
-        });
-        card(ui, "Zoom", |ui| {
-            egui::Grid::new("zoom").num_columns(2).show(ui, |ui| {
-                self.slider(ui, "Ampliação (%)", range::ZOOM, |s| &mut s.zoom);
-            });
-            self.switch(ui, "Privacidade (vídeo preto)", |s| &mut s.privacy);
-        });
-    }
-
-    fn arrows_pad(&mut self, ui: &mut egui::Ui) {
-        let step = self.step();
-        let tap = |pan: i16, tilt: i16| Request::Move {
-            pan: pan * step,
-            tilt: tilt * (step / 2),
-        };
-        egui::Grid::new("pad").spacing([4.0, 4.0]).show(ui, |ui| {
-            let rows = [
-                [None, Some((Icon::Up, "Cima", tap(0, 1))), None],
-                [
-                    Some((Icon::Left, "Esquerda", tap(-1, 0))),
-                    Some((Icon::Front, "Frente", Request::Centre)),
-                    Some((Icon::Right, "Direita", tap(1, 0))),
-                ],
-                [None, Some((Icon::Down, "Baixo", tap(0, -1))), None],
-            ];
-            for row in rows {
-                for button in row {
-                    match button {
-                        Some((icon, name, request)) => {
-                            if icon_button(ui, icon, name).clicked() {
-                                self.send(request);
-                            }
-                        }
-                        None => {
-                            ui.label("");
-                        }
-                    }
-                }
-                ui.end_row();
-            }
-        });
-    }
-
-    fn image(&mut self, ui: &mut egui::Ui) {
-        card(ui, "Imagem", |ui| {
-            egui::Grid::new("image").num_columns(2).show(ui, |ui| {
-                self.slider(ui, "Brilho", range::BRIGHTNESS, |s| &mut s.brightness);
-                self.slider(ui, "Contraste", range::CONTRAST, |s| &mut s.contrast);
-                self.slider(ui, "Saturação", range::SATURATION, |s| &mut s.saturation);
-                self.slider(ui, "Matiz", range::HUE, |s| &mut s.hue);
-                self.slider(ui, "Nitidez", range::SHARPNESS, |s| &mut s.sharpness);
-            });
-        });
-        card(ui, "Cor e luz", |ui| {
-            let mut automatic = self.settings.white_balance_auto != Some(0);
-            if widgets::switch(ui, &mut automatic, "Branco automático").changed() {
-                let value = Some(i16::from(automatic));
-                self.settings.white_balance_auto = value;
-                self.set(|settings| settings.white_balance_auto = value);
-            }
-            ui.add_enabled_ui(!automatic, |ui| {
-                egui::Grid::new("white").num_columns(2).show(ui, |ui| {
-                    self.slider(ui, "Temperatura (K)", range::WHITE_BALANCE, |s| {
-                        &mut s.white_balance
-                    });
-                });
-            });
-            ui.label("Rede elétrica");
-            self.choice(ui, POWER_LINE, |s| &mut s.power_line);
-        });
-        card(ui, "Orientação", |ui| {
-            self.switch(ui, "Espelhar", |s| &mut s.mirror);
-            self.switch(ui, "Virar de cabeça para baixo", |s| &mut s.flip);
-        });
-    }
-
-    fn captions(&mut self, ui: &mut egui::Ui) {
-        card(ui, "Textos no vídeo", |ui| {
-            let mut text = self.settings.text.clone().unwrap_or_default();
-            let field = egui::TextEdit::singleline(&mut text)
-                .hint_text("Texto livre")
-                .char_limit(MAX_TEXT)
-                .desired_width(f32::INFINITY);
-            if ui.add(field).changed() {
-                self.settings.text = Some(text.clone());
-                self.set(|settings| settings.text = Some(text));
-            }
-            self.switch(ui, "Mostrar o texto (canto esquerdo)", |s| &mut s.show_text);
-            self.switch(ui, "Mostrar data e hora (canto direito)", |s| {
-                &mut s.show_clock
-            });
-            ui.small("A tecla de microfone do controle remoto liga e desliga os dois.");
-        });
-    }
-
-    fn behaviour(&mut self, ui: &mut egui::Ui) {
-        card(ui, "Rastreamento", |ui| {
-            self.choice(ui, TRACKING, |s| &mut s.tracking);
-            ui.small("A câmera gira para manter a pessoa ou o rosto no centro.");
-        });
-        card(ui, "Gestos", |ui| {
-            self.switch(ui, "Gestos com a mão", |s| &mut s.gestures);
-            ui.small("Sinal de OK liga o rastreamento; joinha alterna a privacidade.");
-        });
-    }
-
-    fn preferences(&mut self, ui: &mut egui::Ui) {
-        card(ui, "Atualização", |ui| {
-            ui.label(format!("Versão {VERSION}"));
-            if widgets::switch(
-                ui,
-                &mut self.config.auto_update,
-                "Atualizar automaticamente",
-            )
-            .changed()
-            {
-                self.save_config();
-            }
-            let checking = matches!(self.updating, Updating::Checking(_));
-            if ui
-                .add_enabled(!checking, egui::Button::new("Verificar agora"))
-                .clicked()
-            {
-                self.check_update(ui.ctx());
-            }
-            match &self.updating {
-                Updating::Idle => {}
-                Updating::Checking(_) => {
-                    ui.spinner();
-                }
-                Updating::UpToDate => {
-                    ui.colored_label(GREEN, "Você está na versão mais recente.");
-                }
-                Updating::Ready(version) => {
-                    ui.colored_label(GREEN, format!("Versão {version} instalada."));
-                }
-                Updating::Failed(error) => {
-                    ui.colored_label(RED, error);
-                }
-            }
-        });
-        card(ui, "Câmera", |ui| {
-            ui.label("Volta todos os ajustes da câmera ao padrão de fábrica.");
-            if ui.button("Restaurar padrões").clicked() {
-                self.send(Request::Restore);
-            }
-        });
-    }
-
-    fn side_menu(&mut self, ui: &mut egui::Ui) {
-        let wide = self.config.wide;
-        let colors = theme::colors(ui);
-        egui::Panel::left("menu")
-            .resizable(false)
-            .exact_size(if wide { 170.0 } else { 58.0 })
-            .frame(
-                egui::Frame::new()
-                    .fill(colors.bar)
-                    .inner_margin(egui::Margin::symmetric(0, 8)),
-            )
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 4.0;
-                if nav(ui, Icon::Menu, "Recolher", false, wide).clicked() {
-                    self.config.wide = !wide;
-                    self.save_config();
-                }
-                for (page, icon, name) in PAGES {
-                    if nav(ui, icon, name, self.page == page, wide).clicked() {
-                        self.page = page;
-                    }
-                }
-            });
-    }
-
-    fn footer(&mut self, ui: &mut egui::Ui) {
-        let colors = theme::colors(ui);
-        egui::Panel::bottom("status")
-            .frame(
-                egui::Frame::new()
-                    .fill(colors.bar)
-                    .inner_margin(egui::Margin::symmetric(20, 8)),
-            )
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    match &self.status {
-                        Some(error) => ui.colored_label(RED, error),
-                        None => ui.colored_label(GREEN, "Câmera conectada"),
-                    };
-                    if let Updating::Ready(version) = &self.updating {
-                        ui.separator();
-                        ui.colored_label(AMBER, format!("Versão {version} pronta."));
-                        if ui.button("Reiniciar").clicked() {
-                            self.restart(ui.ctx());
-                        }
-                    }
-                });
-            });
-    }
-
     fn restart(&mut self, context: &egui::Context) {
         let started = self
             .program
@@ -494,8 +265,7 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let context = ui.ctx().clone();
-        let busy = context.egui_is_using_pointer() || context.egui_wants_keyboard_input();
-        self.receive(busy);
+        self.receive(&context);
         self.keyboard(&context);
         self.side_menu(ui);
         self.footer(ui);
@@ -508,12 +278,22 @@ impl eframe::App for App {
             )
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
+                    .id_salt(self.page as u8)
                     .auto_shrink(false)
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 14.0;
+                        // A new page fades in while rising into place.
+                        let age = self.page_opened.elapsed().as_secs_f32() / FADE;
+                        if age < 1.0 {
+                            let shown = 1.0 - (1.0 - age).powi(3);
+                            ui.multiply_opacity(shown);
+                            ui.add_space((1.0 - shown) * 16.0);
+                            context.request_repaint();
+                        }
                         match self.page {
                             Page::Camera => self.camera(ui),
                             Page::Image => self.image(ui),
+                            Page::Pictures => self.pictures(ui),
                             Page::Captions => self.captions(ui),
                             Page::Behaviour => self.behaviour(ui),
                             Page::Settings => self.preferences(ui),
@@ -525,10 +305,15 @@ impl eframe::App for App {
 }
 
 fn main() -> eframe::Result {
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_app_id(ID)
+        .with_inner_size([760.0, 700.0])
+        .with_min_inner_size([560.0, 460.0]);
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(ICON) {
+        viewport = viewport.with_icon(icon);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([720.0, 640.0])
-            .with_min_inner_size([520.0, 420.0]),
+        viewport,
         ..Default::default()
     };
     eframe::run_native(

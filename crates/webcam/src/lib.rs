@@ -3,7 +3,10 @@
 use std::io::{self, Read, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use protocol::{range as limits, Request, Response, Settings, DEFAULT_STEP, MAX_TEXT, PRESETS};
+use protocol::{
+    range as limits, Request, Response, Settings, DEFAULT_ACTIONS, DEFAULT_STEP, MAX_TEXT,
+    POSITIONS,
+};
 use uvc::{Control, Controls, Mode, Negotiation, Range, Reply, Setup};
 
 mod blank;
@@ -11,6 +14,8 @@ mod clock;
 pub mod functionfs;
 mod gestures;
 mod image;
+mod library;
+mod picture;
 mod remote;
 mod settings;
 mod text;
@@ -18,8 +23,10 @@ mod tracking;
 
 pub use blank::blank_jpeg;
 pub use clock::format_time;
-pub use gestures::Gestures;
+pub use gestures::{gesture_action, Gestures};
 pub use image::Image;
+pub use library::{clean_name, picture_file, read_pictures, Library};
+pub use picture::{decode as decode_picture, place, Picture, Placed};
 pub use remote::{key_event, Action, Remote};
 pub use settings::{load, save, Command};
 pub use text::{outlined, render, Bitmap};
@@ -59,6 +66,7 @@ pub struct Session {
     settings: Settings,
     /// Kept only until the camera restarts.
     clock: Option<i64>,
+    pub library: Library,
 }
 
 impl Session {
@@ -70,6 +78,7 @@ impl Session {
             pending: None,
             settings: Settings::default(),
             clock: None,
+            library: Library::default(),
         }
     }
 
@@ -96,6 +105,7 @@ impl Session {
         all.show_text.get_or_insert(false);
         all.show_clock.get_or_insert(false);
         all.step.get_or_insert(DEFAULT_STEP);
+        all.actions.get_or_insert(DEFAULT_ACTIONS);
         all
     }
 
@@ -124,6 +134,10 @@ impl Session {
         commands.extend(settings.show_text.map(Command::ShowText));
         commands.extend(settings.show_clock.map(Command::ShowClock));
         commands.extend(settings.step.map(Command::Step));
+        commands.extend(settings.actions.map(Command::Actions));
+        if self.library.pictures().iter().any(Option::is_some) {
+            commands.push(Command::Pictures);
+        }
         commands
     }
 
@@ -188,6 +202,17 @@ impl Session {
             self.settings.step = Some(steps);
             commands.push(Command::Step(steps));
         }
+        if let Some(actions) = new.actions {
+            let actions = actions.map(|action| {
+                if action > protocol::action::LAST {
+                    protocol::action::NONE
+                } else {
+                    action
+                }
+            });
+            self.settings.actions = Some(actions);
+            commands.push(Command::Actions(actions));
+        }
         commands
     }
 
@@ -208,6 +233,7 @@ impl Session {
                 Command::ShowText(false),
                 Command::ShowClock(false),
                 Command::Step(DEFAULT_STEP),
+                Command::Actions(DEFAULT_ACTIONS),
             ])
             .collect()
     }
@@ -240,16 +266,65 @@ impl Session {
                 commands = vec![Command::Pointer(Action::Centre)];
                 Response::Done
             }
-            Ok(Request::Recall(preset)) if preset < PRESETS => {
-                commands = vec![Command::Pointer(Action::Recall(preset.into()))];
+            Ok(Request::Recall(number)) if number < POSITIONS => {
+                commands = vec![Command::Pointer(Action::Recall(number.into()))];
                 Response::Done
             }
-            Ok(Request::Save(preset)) if preset < PRESETS => {
-                commands = vec![Command::Pointer(Action::Save(preset.into()))];
+            Ok(Request::Save(number)) if number < POSITIONS => {
+                commands = vec![Command::Pointer(Action::Save(number.into()))];
                 Response::Done
             }
             Ok(Request::Recall(_) | Request::Save(_)) => {
                 Response::Error("no such position".to_string())
+            }
+            Ok(Request::Positions) => self.positions(Ok(())),
+            Ok(Request::Rename(number, name)) => {
+                let result = self.library.rename_position(number.into(), &name);
+                self.positions(result)
+            }
+            Ok(Request::Delete(number)) => {
+                let result = self.library.delete_position(number.into());
+                self.positions(result)
+            }
+            Ok(Request::Looks) => self.looks(Ok(())),
+            Ok(Request::SaveLook(name)) => {
+                let look = self.look();
+                let result = self.library.save_look(&name, look);
+                self.looks(result)
+            }
+            Ok(Request::ApplyLook(number)) => {
+                if let Some(look) = self.library.look(number.into()).cloned() {
+                    commands = self.apply(&look);
+                    Response::Settings(self.effective())
+                } else {
+                    Response::Error("no such look".to_string())
+                }
+            }
+            Ok(Request::DeleteLook(number)) => {
+                let result = self.library.delete_look(number.into());
+                self.looks(result)
+            }
+            Ok(Request::Pictures) => self.pictures(Ok(()), &mut commands),
+            Ok(Request::StorePicture {
+                slot,
+                length,
+                placement,
+            }) => {
+                let result = self
+                    .library
+                    .store_picture(slot.into(), length as usize, placement);
+                commands.push(Command::Pictures);
+                self.pictures(result, &mut commands)
+            }
+            Ok(Request::Place(slot, placement)) => {
+                let result = self.library.place(slot.into(), placement);
+                commands.push(Command::Pictures);
+                self.pictures(result, &mut commands)
+            }
+            Ok(Request::RemovePicture(slot)) => {
+                let result = self.library.remove_picture(slot.into());
+                commands.push(Command::Pictures);
+                self.pictures(result, &mut commands)
             }
             Ok(Request::Clock(local)) => {
                 let offset = local.saturating_sub(unix_time());
@@ -260,6 +335,45 @@ impl Session {
             Err(error) => Response::Error(error.to_string()),
         };
         (protocol::encode(&response).unwrap_or_default(), commands)
+    }
+
+    fn positions(&self, result: io::Result<()>) -> Response {
+        match result {
+            Ok(()) => Response::Positions(self.library.positions().to_vec()),
+            Err(error) => Response::Error(error.to_string()),
+        }
+    }
+
+    fn looks(&self, result: io::Result<()>) -> Response {
+        match result {
+            Ok(()) => Response::Looks(self.library.look_names()),
+            Err(error) => Response::Error(error.to_string()),
+        }
+    }
+
+    fn pictures(&self, result: io::Result<()>, commands: &mut Vec<Command>) -> Response {
+        match result {
+            Ok(()) => Response::Pictures(self.library.pictures()),
+            Err(error) => {
+                commands.clear();
+                Response::Error(error.to_string())
+            }
+        }
+    }
+
+    /// The image adjustments in use.
+    fn look(&self) -> Settings {
+        let all = self.effective();
+        Settings {
+            brightness: all.brightness,
+            contrast: all.contrast,
+            saturation: all.saturation,
+            hue: all.hue,
+            sharpness: all.sharpness,
+            white_balance: all.white_balance,
+            white_balance_auto: all.white_balance_auto,
+            ..Settings::default()
+        }
     }
 
     fn remember(&mut self, control: Control, value: i16) {
